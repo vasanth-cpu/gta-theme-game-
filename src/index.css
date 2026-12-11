@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #08090c;
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+.font-display {
+  font-family: "Oswald", sans-serif;
+}
+
+.font-mono-hud {
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Force 16:9 horizontal landscape framing inside any desktop/laptop window */
+.landscape-stage {
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  position: relative;
+  overflow: hidden;
+  background: #0b0d12;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85);
+}
+
+/* Custom subtle scrollbars inside Pause / Inventory / Garage drawers */
+.ah-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.ah-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+}
+.ah-scroll::-webkit-scrollbar-thumb {
+  background: rgba(217, 155, 67, 0.4);
+  border-radius: 3px;
+}

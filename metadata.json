@@ -1,0 +1,8 @@
+{
+  "name": "AFTERHOURS",
+  "description": "A cinematic 3D coastal open-world crime adventure set across sunlit beaches, luxury districts, and a criminal underworld after sunset.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
