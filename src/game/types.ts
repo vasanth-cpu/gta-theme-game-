@@ -35,7 +35,8 @@ export type VehicleClass =
   | 'pickup'
   | 'motorcycle'
   | 'police'
-  | 'yacht';
+  | 'yacht'
+  | 'helicopter';
 
 export interface VehicleSpec {
   id: VehicleClass;
@@ -59,6 +60,7 @@ export type JacketStyle = 'bomber' | 'blazer' | 'moto' | 'henley' | 'overshirt';
 export type PantsStyle = 'indigo_jeans' | 'charcoal_chinos' | 'sand_tailored';
 export type ShoesStyle = 'white_lowtops' | 'cognac_boots' | 'black_runners';
 export type AccessoryStyle = 'none' | 'aviators' | 'gold_chain' | 'both';
+export type TouchControlsMode = 'auto' | 'on' | 'off';
 
 export interface CharacterAppearance {
   skinTone: string;
@@ -82,6 +84,7 @@ export interface GameSettings {
   masterVolume: number; // 0 to 1
   musicEnabled: boolean;
   shadowsEnabled: boolean;
+  touchControlsMode: TouchControlsMode;
 }
 
 export interface RoutePoint {
@@ -111,8 +114,28 @@ export interface MissionObjective {
 export interface MinimapBlip {
   x: number;
   z: number;
-  kind: 'mission' | 'garage' | 'boutique' | 'gas' | 'police' | 'enemy' | 'collectible' | 'vehicle' | 'objective';
+  kind: 'mission' | 'garage' | 'boutique' | 'gas' | 'police' | 'enemy' | 'collectible' | 'vehicle' | 'objective' | 'helipad';
   color?: string;
+}
+
+export interface HelipadZone {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
+export interface TouchInputState {
+  moveX: number; // -1..1 (strafe / steer)
+  moveY: number; // -1..1 (forward / throttle)
+  sprint: boolean;
+  jump: boolean;
+  shoot: boolean;
+  heliAscend: boolean;
+  heliDescend: boolean;
+  heliBoost: boolean;
 }
 
 export interface HudSnapshot {
@@ -125,11 +148,16 @@ export interface HudSnapshot {
   wantedCooldownProgress: number; // 0 to 1 when evading
   policeSearching: boolean;
   inVehicle: boolean;
+  isHelicopter: boolean;
   vehicleName: string;
   vehicleColor: string;
   vehicleSpeedKmh: number;
   vehicleHealth: number;
   headlightsOn: boolean;
+  altitudeMeters: number;
+  rotorRpm: number;
+  heliLandedSafe: boolean;
+  heliNearestPad: string | null;
   equippedWeapon: WeaponId;
   ammoInMag: number;
   reserveAmmo: number;

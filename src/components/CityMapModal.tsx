@@ -4,6 +4,7 @@ import {
   BOUTIQUE_LOCATION,
   GARAGE_LOCATIONS,
   GAS_STATION_LOCATION,
+  HELIPAD_ZONES,
   MAP_LANDMARKS,
   MISSIONS,
 } from '../game/constants';
@@ -21,7 +22,7 @@ interface CityMapModalProps {
 const WORLD_MIN_X = -145;
 const WORLD_MAX_X = 185;
 const WORLD_MIN_Z = -168;
-const WORLD_MAX_Z = 222;
+const WORLD_MAX_Z = 340;
 
 const STREET_MAP_LABELS: { name: string; x: number; z: number; vertical?: boolean }[] = [
   { name: 'Oceanfront Blvd', x: -64, z: -18, vertical: true },
@@ -32,6 +33,7 @@ const STREET_MAP_LABELS: { name: string; x: number; z: number; vertical?: boolea
   { name: 'Central Ave', x: 10, z: 0 },
   { name: 'Parkside St', x: 12, z: 68 },
   { name: 'Dockyard Rd', x: 12, z: 200 },
+  { name: 'Runway 09 / 27', x: 18, z: 294 },
 ];
 
 function missionTypeLabel(t: MissionObjective['type']): string {
@@ -140,11 +142,20 @@ export function CityMapModal({
     ctx.fillRect(toX(-104), toY(27.5), 12 * scale, 3 * scale);
     ctx.fillRect(toX(-120), toY(41.5), 12 * scale, 3 * scale);
 
+    // Sunset Bay Airport Apron & Runway 09/27 (z = 224..332)
+    ctx.fillStyle = '#1b2029';
+    ctx.fillRect(toX(-64), toY(224), 174 * scale, 108 * scale);
+    ctx.fillStyle = '#2b3240';
+    ctx.fillRect(toX(-56), toY(282), 148 * scale, 24 * scale); // Runway 09/27
+    ctx.fillStyle = '#3f495c';
+    ctx.fillRect(toX(-8), toY(236), 44 * scale, 16 * scale); // Passenger Terminal
+
     // Key Building Footprints
     ctx.fillStyle = '#3a4150';
     ctx.fillRect(toX(47), toY(-52), 22 * scale, 20 * scale); // Sunset Lounge
     ctx.fillRect(toX(14), toY(-26), 10 * scale, 8 * scale); // Boutique
     ctx.fillRect(toX(-41), toY(112), 14 * scale, 12 * scale); // Gas Station
+    ctx.fillRect(toX(-2), toY(-48), 26 * scale, 24 * scale); // Solis Khalifa Tower
 
     // Street Names
     ctx.font = '10px "Plus Jakarta Sans", sans-serif';
@@ -157,6 +168,23 @@ export function CityMapModal({
       ctx.fillText(sl.name, 0, 3);
       ctx.restore();
     }
+
+    // Helipad Markers (Cyan H Pads)
+    for (const pad of HELIPAD_ZONES) {
+      const hx = toX(pad.x);
+      const hy = toY(pad.z);
+      ctx.fillStyle = '#0f2730';
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(hx - 6, hy - 6, 12, 12);
+      ctx.strokeRect(hx - 6, hy - 6, 12, 12);
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('H', hx, hy + 0.5);
+    }
+    ctx.textBaseline = 'alphabetic';
 
     // Landmark Labels
     ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
@@ -294,30 +322,32 @@ export function CityMapModal({
         </div>
 
         {/* Main 2-Column Content */}
-        <div className="grid min-h-0 flex-1 grid-cols-12">
+        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-12">
           {/* Left Map Canvas */}
-          <div className="col-span-7 flex flex-col justify-between border-r border-white/10 bg-[#0b0e13] p-4">
+          <div className="flex min-h-[240px] flex-col justify-between border-b border-white/10 bg-[#0b0e13] p-3 md:col-span-7 md:border-b-0 md:border-r md:p-4">
             <canvas
               ref={canvasRef}
               width={640}
-              height={520}
+              height={580}
               className="h-full w-full rounded-lg border border-white/10 object-contain"
             />
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 text-[11px] text-white/60">
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/60">
               <span>White Arrow: You</span>
               <span>·</span>
-              <span className="text-[#eab308]">Yellow Dot: Taxi Job</span>
+              <span className="text-cyan-300">Cyan [H]: Helipads (6)</span>
               <span>·</span>
-              <span className="text-[#fbbf24]">Dashed Gold: Road Route</span>
+              <span className="text-[#eab308]">Yellow: Taxi Job</span>
+              <span>·</span>
+              <span className="text-[#fbbf24]">Dashed Gold: Route</span>
               <span>·</span>
               <span className="text-[#60a5fa]">Blue: Garages</span>
               <span>·</span>
-              <span className="text-[#ef4444]">Red: Enemies / Police</span>
+              <span className="text-[#ef4444]">Red: Enemies</span>
             </div>
           </div>
 
           {/* Right Guide & Job Selector */}
-          <div className="col-span-5 flex min-h-0 flex-col bg-[#101319]">
+          <div className="flex min-h-0 flex-col bg-[#101319] md:col-span-5">
             {/* Tabs */}
             <div className="flex items-center gap-2 border-b border-white/10 px-5 py-3">
               <button

@@ -12,6 +12,7 @@ import {
   GAS_STATION_LOCATION,
   getDistrictName,
   HAIR_COLORS,
+  HELIPAD_ZONES,
   JACKET_COLORS,
   MISSIONS,
   SAVE_STORAGE_KEY,
@@ -20,6 +21,7 @@ import {
   WEAPON_ORDER,
   WEAPONS,
 } from './constants';
+import { stepHelicopterPhysics, type HelicopterControlsInput } from './helicopter';
 import { computeGpsRoute } from './navigation';
 import { createWorldTextures, type WorldTextures } from './textures';
 import type {
@@ -31,6 +33,7 @@ import type {
   MissionObjective,
   RoutePoint,
   SavedGameState,
+  TouchInputState,
   VehicleClass,
   WeaponId,
 } from './types';
@@ -116,6 +119,17 @@ export class AfterhoursEngine {
 
   // Input state
   private keys = new Set<string>();
+  private touchInput: TouchInputState = {
+    moveX: 0,
+    moveY: 0,
+    sprint: false,
+    jump: false,
+    shoot: false,
+    heliAscend: false,
+    heliDescend: false,
+    heliBoost: false,
+  };
+  private resizeObserver: ResizeObserver | null = null;
   private mouseDown = false;
   private pointerLocked = false;
   private isDraggingLook = false;
@@ -218,15 +232,16 @@ export class AfterhoursEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
+    const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.15)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isCoarsePointer ? 1.2 : 1.15)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const rect = container.getBoundingClientRect();
-    const w = Math.max(rect.width, 640);
-    const h = Math.max(rect.height, 360);
+    const w = Math.max(rect.width, 320);
+    const h = Math.max(rect.height, 240);
     this.renderer.setSize(w, h);
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -234,7 +249,7 @@ export class AfterhoursEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.45, 900);
+    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.45, 1450);
 
     // Mandatory Studio/Sky Environment Reflection Map
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -416,6 +431,8 @@ export class AfterhoursEngine {
       ['sedan', -14, -10, 0, '#eab308'],
       ['yacht', -98, 29.0, -Math.PI * 0.5, '#1b3854'],
       ['yacht', -114, 43.0, Math.PI * 0.5, '#8c2d25'],
+      ['helicopter', -86, -24, Math.PI * 0.5, '#1b2638'],
+      ['helicopter', -34, 246, 0, '#d98c1e'],
     ];
     for (const [cls, vx, vz, yaw, col] of parkedSpecs) {
       const v = createVehicleEntity(
@@ -427,9 +444,15 @@ export class AfterhoursEngine {
         col,
         'parked',
         this.textures.contactShadow,
-        !this.isSoftwareGl && (cls === 'motorcycle' || cls === 'supercar'),
+        !this.isSoftwareGl && (cls === 'motorcycle' || cls === 'supercar' || cls === 'helicopter'),
         this.isSoftwareGl
       );
+      if (cls === 'helicopter') {
+        const padY = vx < -70 ? 1.4 : 0.14;
+        v.y = padY;
+        v.group.position.y = padY;
+        if (v.heli) v.heli.onSurfaceY = padY;
+      }
       this.scene.add(v.group);
       this.vehicles.push(v);
     }
@@ -725,12 +748,32 @@ export class AfterhoursEngine {
     this.favoriteVehicleColor = colorHex;
 
     if (this.activeVehicle) {
-      this.exitVehicle();
+      this.forceDetachVehicle();
     }
 
-    const spawnX = vehicleClass === 'yacht' ? -98 : gLoc.x;
-    const spawnZ = vehicleClass === 'yacht' ? 29.0 : gLoc.z;
+    let spawnX = vehicleClass === 'yacht' ? -98 : gLoc.x;
+    let spawnY = vehicleClass === 'yacht' ? -0.35 : 0;
+    let spawnZ = vehicleClass === 'yacht' ? 29.0 : gLoc.z;
     const spawnYaw = vehicleClass === 'yacht' ? -Math.PI * 0.5 : 0;
+    let deliveryLabel = 'Delivered from Garage';
+
+    if (vehicleClass === 'helicopter') {
+      // Deliver helicopter cleanly onto the nearest ground/marina helipad (never inside a building!)
+      const groundPads = HELIPAD_ZONES.filter((p) => p.y < 5);
+      let chosen = groundPads[0] ?? HELIPAD_ZONES[0];
+      let bestDist = Infinity;
+      for (const pad of groundPads) {
+        const d = Math.hypot(this.playerX - pad.x, this.playerZ - pad.z);
+        if (d < bestDist) {
+          bestDist = d;
+          chosen = pad;
+        }
+      }
+      spawnX = chosen.x;
+      spawnY = chosen.y;
+      spawnZ = chosen.z;
+      deliveryLabel = `Delivered to ${chosen.name}`;
+    }
 
     const v = createVehicleEntity(
       this.nextVehicleId++,
@@ -744,14 +787,49 @@ export class AfterhoursEngine {
       !this.isSoftwareGl,
       this.isSoftwareGl
     );
+    if (vehicleClass === 'helicopter') {
+      v.y = spawnY;
+      v.group.position.y = spawnY;
+      if (v.heli) v.heli.onSurfaceY = spawnY;
+    }
     this.scene.add(v.group);
     this.vehicles.push(v);
     this.enterVehicle(v);
     this.phase = 'playing';
-    this.showBanner(v.spec.name.toUpperCase(), 'Delivered from Garage');
+    this.showBanner(v.spec.name.toUpperCase(), deliveryLabel);
     this.saveGame();
     this.requestPointerLock();
     this.emitHud();
+  }
+
+  public setTouchInput(patch: Partial<TouchInputState>) {
+    this.touchInput = { ...this.touchInput, ...patch };
+  }
+
+  public applyTouchLook(dx: number, dy: number) {
+    if (this.phase !== 'playing') return;
+    const sens = 0.0042 * this.settings.mouseSensitivity;
+    this.camYaw -= dx * sens;
+    const minPitch = this.activeVehicle?.spec.id === 'helicopter' ? -0.35 : -0.22;
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * sens, minPitch, 1.02);
+  }
+
+  public triggerActionButton() {
+    if (this.phase !== 'playing') return;
+    this.audio.unlock();
+    this.handleInteract();
+  }
+
+  public triggerReloadAction() {
+    if (this.phase !== 'playing') return;
+    this.triggerReload();
+  }
+
+  public toggleVehicleLights() {
+    if (this.activeVehicle) {
+      this.activeVehicle.headlightsOn = !this.activeVehicle.headlightsOn;
+      this.emitHud();
+    }
   }
 
   public startMissionById(missionId: string) {
@@ -797,16 +875,21 @@ export class AfterhoursEngine {
     const onResize = () => {
       if (this.disposed) return;
       const r = this.container.getBoundingClientRect();
-      const w = Math.max(r.width, 640);
-      const h = Math.max(r.height, 360);
+      const w = Math.max(r.width, 320);
+      const h = Math.max(r.height, 240);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
     };
 
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(onResize);
+      this.resizeObserver.observe(this.container);
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
       const code = e.code;
-      if (code === 'Tab') e.preventDefault();
+      if (code === 'Tab' || (this.phase === 'playing' && code === 'Space')) e.preventDefault();
 
       if (this.phase === 'title') {
         if (code === 'Enter' || code === 'Space') {
@@ -892,16 +975,17 @@ export class AfterhoursEngine {
     const onMouseMove = (e: MouseEvent) => {
       if (this.phase !== 'playing') return;
       const sens = 0.0022 * this.settings.mouseSensitivity;
+      const minPitch = this.activeVehicle?.spec.id === 'helicopter' ? -0.35 : -0.22;
       if (this.pointerLocked) {
         this.camYaw -= e.movementX * sens;
-        this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * sens, -0.22, 0.95);
+        this.camPitch = THREE.MathUtils.clamp(this.camPitch + e.movementY * sens, minPitch, 1.02);
       } else if (this.isDraggingLook) {
         const dx = e.clientX - this.lastPointerX;
         const dy = e.clientY - this.lastPointerY;
         this.lastPointerX = e.clientX;
         this.lastPointerY = e.clientY;
         this.camYaw -= dx * sens * 1.4;
-        this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * sens * 1.4, -0.22, 0.95);
+        this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * sens * 1.4, minPitch, 1.02);
       }
     };
 
@@ -920,6 +1004,7 @@ export class AfterhoursEngine {
     };
 
     window.addEventListener('resize', onResize);
+    document.addEventListener('fullscreenchange', onResize);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
@@ -931,7 +1016,10 @@ export class AfterhoursEngine {
 
     // Store cleanup on instance
     this.cleanupListeners = () => {
+      this.resizeObserver?.disconnect();
+      this.resizeObserver = null;
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('fullscreenchange', onResize);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
@@ -1023,9 +1111,14 @@ export class AfterhoursEngine {
     let best: VehicleEntity | null = null;
     let bestD = Infinity;
     for (const v of this.vehicles) {
-      const limit = v.spec.id === 'yacht' ? Math.max(maxDist, 7.5) : maxDist;
+      const limit =
+        v.spec.id === 'yacht'
+          ? Math.max(maxDist, 7.5)
+          : v.spec.id === 'helicopter'
+          ? Math.max(maxDist, 6.2)
+          : maxDist;
       const d = Math.hypot(this.playerX - v.x, this.playerZ - v.z);
-      if (d < limit && d < bestD) {
+      if (d < limit && Math.abs(this.playerY - v.y) < 3.6 && d < bestD) {
         bestD = d;
         best = v;
       }
@@ -1033,10 +1126,11 @@ export class AfterhoursEngine {
     return best;
   }
 
-  private resolveCircleColliders(x: number, z: number, radius: number): [number, number] {
+  private resolveCircleColliders(x: number, z: number, radius: number, y = this.playerY): [number, number] {
     let rx = x;
     let rz = z;
     for (const box of this.world.colliders) {
+      if ((box.minY ?? 0) > y + 1.8 || box.height <= y + 0.15) continue;
       const cx = THREE.MathUtils.clamp(rx, box.minX, box.maxX);
       const cz = THREE.MathUtils.clamp(rz, box.minZ, box.maxZ);
       const dx = rx - cx;
@@ -1062,7 +1156,14 @@ export class AfterhoursEngine {
       const sx = x1 + dx * t;
       const sz = z1 + dz * t;
       for (const box of this.world.colliders) {
-        if (box.height >= 2.0 && sx >= box.minX && sx <= box.maxX && sz >= box.minZ && sz <= box.maxZ) {
+        if (
+          (box.minY ?? 0) < 2.2 &&
+          box.height >= 2.0 &&
+          sx >= box.minX &&
+          sx <= box.maxX &&
+          sz >= box.minZ &&
+          sz <= box.maxZ
+        ) {
           return false;
         }
       }
@@ -1087,7 +1188,9 @@ export class AfterhoursEngine {
     v.bodyGroup.add(this.playerRig.root);
     this.playerRig.root.position.copy(v.seatOffset);
     this.playerRig.root.rotation.set(0, 0, 0);
-    this.playerRig.root.scale.setScalar(v.spec.id === 'supercar' ? 0.88 : 1.0);
+    this.playerRig.root.scale.setScalar(
+      v.spec.id === 'supercar' ? 0.88 : v.spec.id === 'helicopter' ? 0.92 : 1.0
+    );
     this.playerRig.updateAnimation(0.016, {
       speed: 0,
       isSprinting: false,
@@ -1102,12 +1205,60 @@ export class AfterhoursEngine {
     });
 
     this.audio.playChime();
-    this.showBanner(v.spec.name.toUpperCase(), v.spec.subtitle);
+    if (v.spec.id === 'helicopter') {
+      this.camPitch = 0.24;
+      this.showBanner(
+        v.spec.name.toUpperCase(),
+        'Spooling rotors · [Space] Ascend · [Ctrl] Descend · [Shift] Boost'
+      );
+    } else {
+      this.showBanner(v.spec.name.toUpperCase(), v.spec.subtitle);
+    }
+  }
+
+  private forceDetachVehicle() {
+    if (!this.activeVehicle) return;
+    const v = this.activeVehicle;
+    this.activeVehicle = null;
+    v.role = 'parked';
+    this.scene.add(this.playerRig.root);
+    this.playerRig.root.scale.setScalar(1.0);
+    if (this.playerWeaponGroup) this.playerWeaponGroup.visible = true;
   }
 
   private exitVehicle() {
     if (!this.activeVehicle) return;
     const v = this.activeVehicle;
+
+    if (v.spec.id === 'helicopter') {
+      if (!v.heli?.landedSafe) {
+        this.showBanner(
+          'LAND SAFELY FIRST',
+          'Touch down slowly on ground or a helipad before exiting.'
+        );
+        this.emitHud();
+        return;
+      }
+      this.activeVehicle = null;
+      v.role = 'parked';
+      const sideX = Math.cos(v.yaw) * 2.35;
+      const sideZ = -Math.sin(v.yaw) * 2.35;
+      const [safeX, safeZ] = this.resolveCircleColliders(v.x + sideX, v.z + sideZ, 0.44, v.y);
+      this.playerX = safeX;
+      this.playerZ = safeZ;
+      this.playerY = this.getPlayerGroundHeight(this.playerX, this.playerZ, v.y + 0.6);
+      this.playerVy = 0;
+      this.playerGrounded = true;
+      this.playerYaw = v.yaw;
+      this.scene.add(this.playerRig.root);
+      this.playerRig.root.scale.setScalar(1.0);
+      this.playerRig.root.position.set(this.playerX, this.playerY, this.playerZ);
+      this.playerRig.root.rotation.set(0, this.playerYaw, 0);
+      if (this.playerWeaponGroup) this.playerWeaponGroup.visible = true;
+      this.emitHud();
+      return;
+    }
+
     this.activeVehicle = null;
     v.role = 'parked';
 
@@ -1147,6 +1298,7 @@ export class AfterhoursEngine {
 
   private isPointClear(x: number, z: number, radius: number): boolean {
     for (const box of this.world.colliders) {
+      if ((box.minY ?? 0) > 1.8) continue;
       const cx = THREE.MathUtils.clamp(x, box.minX, box.maxX);
       const cz = THREE.MathUtils.clamp(z, box.minZ, box.maxZ);
       const dx = x - cx;
@@ -1158,33 +1310,63 @@ export class AfterhoursEngine {
     return true;
   }
 
-  private getPlayerGroundHeight(x: number, z: number): number {
+  private getPlayerGroundHeight(x: number, z: number, curY = 0): number {
+    // Elevated Landing Surfaces & Rooftop Helipads (only if player is near or above surface elevation)
+    let surfaceY = -99;
+    for (const s of this.world.landingSurfaces) {
+      if (curY < s.y - 1.15) continue;
+      const inside =
+        s.shape === 'circle'
+          ? Math.hypot(x - s.x, z - s.z) <= (s.radius ?? 7)
+          : Math.abs(x - s.x) <= (s.w ?? 12) * 0.5 && Math.abs(z - s.z) <= (s.d ?? 12) * 0.5;
+      if (inside && s.y > surfaceY) {
+        surfaceY = s.y;
+      }
+    }
+
+    for (const box of this.world.colliders) {
+      if (box.height < 4.0) continue;
+      if (box.maxX - box.minX < 7.5 || box.maxZ - box.minZ < 7.5) continue;
+      if (curY < box.height - 1.15) continue;
+      if (x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ && box.height > surfaceY) {
+        surfaceY = box.height;
+      }
+    }
+
+    // Marina Bay Helipad connector ramp (boardwalk x=-74.2, y=0.26 -> pad x=-78.8, y=1.4)
+    if (x >= -79.2 && x <= -74.0 && Math.abs(z + 24) < 2.3) {
+      const t = THREE.MathUtils.clamp((x - -79.2) / 5.2, 0, 1);
+      surfaceY = Math.max(surfaceY, THREE.MathUtils.lerp(1.4, 0.26, t));
+    }
+
     // Elevated Marina Pier
     if (x >= -131 && x <= -75.8 && Math.abs(z - 36) < 3.6) {
-      return 1.38;
+      surfaceY = Math.max(surfaceY, 1.38);
     }
     // Sloped wooden boarding ramp from boardwalk (x=-71.5, y=0.26) up to pier (x=-75.8, y=1.38)
     if (x > -75.8 && x <= -71.5 && Math.abs(z - 36) < 3.0) {
       const t = THREE.MathUtils.clamp((x - -75.8) / 4.3, 0, 1);
-      return THREE.MathUtils.lerp(1.38, 0.26, t);
+      surfaceY = Math.max(surfaceY, THREE.MathUtils.lerp(1.38, 0.26, t));
     }
     // Pacific Sunset Overlook Cedar Deck + Beach/Boardwalk Steps
     if (z >= 2.8 && z <= 13.2 && x >= -82.6 && x <= -75.5) {
-      return 0.34;
+      surfaceY = Math.max(surfaceY, 0.34);
     }
     if (z >= 5.9 && z <= 10.1 && x >= -83.4 && x < -82.6) {
       const t = THREE.MathUtils.clamp((x - -83.4) / 0.8, 0, 1);
-      return THREE.MathUtils.lerp(this.world.groundHeightAt(x, z), 0.34, t);
+      surfaceY = Math.max(surfaceY, THREE.MathUtils.lerp(this.world.groundHeightAt(x, z), 0.34, t));
     }
     if (z >= 5.9 && z <= 10.1 && x > -75.5 && x <= -74.7) {
       const t = THREE.MathUtils.clamp((x - -75.5) / 0.8, 0, 1);
-      return THREE.MathUtils.lerp(0.34, 0, t);
+      surfaceY = Math.max(surfaceY, THREE.MathUtils.lerp(0.34, 0, t));
     }
     // Boardwalk deck level
     if (x >= -77.6 && x <= -71.3 && z >= -130 && z <= 160) {
-      return 0.26;
+      surfaceY = Math.max(surfaceY, 0.26);
     }
-    return this.world.groundHeightAt(x, z);
+
+    const terrainY = this.world.groundHeightAt(x, z);
+    return Math.max(surfaceY, terrainY);
   }
 
   private sitOnBench(spot: SeatingSpot) {
@@ -1674,7 +1856,7 @@ export class AfterhoursEngine {
   }
 
   public respawnPlayer(penalty = true) {
-    if (this.activeVehicle) this.exitVehicle();
+    if (this.activeVehicle) this.forceDetachVehicle();
     this.seatedSpot = null;
     this.killCount = 0;
     this.health = 100;
@@ -1813,7 +1995,7 @@ export class AfterhoursEngine {
         }
       }
 
-      if (this.mouseDown && !this.activeVehicle && !this.seatedSpot) {
+      if ((this.mouseDown || this.touchInput.shoot) && !this.activeVehicle && !this.seatedSpot) {
         this.firePlayerWeapon();
       }
 
@@ -1848,7 +2030,28 @@ export class AfterhoursEngine {
     this.atmosphere.update(dt, this.elapsed, focusX, focusZ, this.renderer, this.world.roadMaterial);
     this.world.updateNightLights(this.atmosphere.nightBlend, this.elapsed);
 
-    // Update Audio Engine
+    // Update Audio Engine (including helicopter rotor spool up/down even when standing nearby!)
+    let heliRotorRpm = 0;
+    let heliLoad = 0;
+    if (this.activeVehicle?.heli) {
+      heliRotorRpm = this.activeVehicle.heli.rotorRpm;
+      heliLoad = this.activeVehicle.heli.collectiveLoad;
+    } else {
+      for (const v of this.vehicles) {
+        if (v.heli && v.heli.rotorRpm > 0.01) {
+          const d = Math.hypot(v.x - focusX, v.z - focusZ);
+          if (d < 55) {
+            const att = THREE.MathUtils.clamp(1 - d / 55, 0, 1);
+            const eff = v.heli.rotorRpm * att;
+            if (eff > heliRotorRpm) {
+              heliRotorRpm = eff;
+              heliLoad = v.heli.collectiveLoad * att;
+            }
+          }
+        }
+      }
+    }
+
     const nearestPoliceDist = this.getNearestPoliceDistance();
     const distToOcean = Math.max(0, focusX - -88);
     this.audio.update(
@@ -1860,7 +2063,9 @@ export class AfterhoursEngine {
       distToOcean,
       this.atmosphere.getRainAmount(),
       nearestPoliceDist,
-      this.phase === 'playing'
+      this.phase === 'playing',
+      heliRotorRpm,
+      heliLoad
     );
 
     // Throttle React HUD updates to 10Hz for smoother frame pacing
@@ -1881,7 +2086,8 @@ export class AfterhoursEngine {
       this.keys.has('ArrowDown') ||
       this.keys.has('ArrowLeft') ||
       this.keys.has('ArrowRight') ||
-      this.keys.has('Space')
+      this.keys.has('Space') ||
+      Math.hypot(this.touchInput.moveX, this.touchInput.moveY) > 0.25
     ) {
       this.standUpFromBench();
       return;
@@ -1901,14 +2107,17 @@ export class AfterhoursEngine {
   }
 
   private stepPlayerOnFoot(dt: number) {
-    let moveF = 0;
-    let moveR = 0;
+    let moveF = this.touchInput.moveY;
+    let moveR = this.touchInput.moveX;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveF += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveF -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
+    moveF = THREE.MathUtils.clamp(moveF, -1, 1);
+    moveR = THREE.MathUtils.clamp(moveR, -1, 1);
 
-    const isSprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const isSprinting =
+      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchInput.sprint;
     const moveSpeed = isSprinting ? 7.6 : 4.2;
 
     const fwdX = -Math.sin(this.camYaw);
@@ -1919,12 +2128,12 @@ export class AfterhoursEngine {
     let dirX = fwdX * moveF + rightX * moveR;
     let dirZ = fwdZ * moveF + rightZ * moveR;
     const len = Math.hypot(dirX, dirZ);
-    const actualSpeed = len > 0.05 ? moveSpeed : 0;
+    const actualSpeed = len > 0.05 ? moveSpeed * Math.min(1, len) : 0;
 
     if (len > 0.05) {
       dirX /= len;
       dirZ /= len;
-      if (!this.mouseDown) {
+      if (!this.mouseDown && !this.touchInput.shoot) {
         const targetYaw = Math.atan2(dirX, dirZ);
         let diff = targetYaw - this.playerYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
@@ -1941,7 +2150,7 @@ export class AfterhoursEngine {
     }
 
     // Jump
-    if (this.keys.has('Space') && this.playerGrounded) {
+    if ((this.keys.has('Space') || this.touchInput.jump) && this.playerGrounded) {
       this.playerVy = 6.6;
       this.playerGrounded = false;
     }
@@ -1950,19 +2159,24 @@ export class AfterhoursEngine {
     let nextX = this.playerX + dirX * actualSpeed * dt;
     let nextZ = this.playerZ + dirZ * actualSpeed * dt;
     const onPier = nextX <= -74.5 && Math.abs(nextZ - 36) <= 3.8;
+    const onMarinaPad = nextX <= -74.0 && Math.abs(nextZ + 24) <= 9.5;
     if (onPier) {
-      nextX = THREE.MathUtils.clamp(nextX, -129.4, 182);
+      nextX = THREE.MathUtils.clamp(nextX, -129.4, 190);
       nextZ = nextX < -88
         ? THREE.MathUtils.clamp(nextZ, 32.8, 39.2)
-        : THREE.MathUtils.clamp(nextZ, -172, 224);
+        : THREE.MathUtils.clamp(nextZ, -172, 330);
+    } else if (onMarinaPad) {
+      nextX = THREE.MathUtils.clamp(nextX, -94.2, 190);
+      nextZ = THREE.MathUtils.clamp(nextZ, -32.2, -15.8);
     } else {
-      nextX = THREE.MathUtils.clamp(nextX, -88.2, 182);
-      nextZ = THREE.MathUtils.clamp(nextZ, -172, 224);
+      nextX = THREE.MathUtils.clamp(nextX, -88.2, 190);
+      nextZ = THREE.MathUtils.clamp(nextZ, -172, 330);
     }
 
-    // Building collisions
+    // Building collisions (height-aware so rooftop helipad walking works cleanly)
     const pRadius = 0.42;
     for (const box of this.world.colliders) {
+      if ((box.minY ?? 0) > this.playerY + 1.8 || box.height <= this.playerY + 0.15) continue;
       const cx = THREE.MathUtils.clamp(nextX, box.minX, box.maxX);
       const cz = THREE.MathUtils.clamp(nextZ, box.minZ, box.maxZ);
       const dx = nextX - cx;
@@ -1978,14 +2192,16 @@ export class AfterhoursEngine {
     this.playerX = nextX;
     this.playerZ = nextZ;
 
-    // Ground height (including elevated Marina Pier and Sunset Overlook Cedar Deck)
-    const groundY = this.getPlayerGroundHeight(this.playerX, this.playerZ);
+    // Ground height (including Marina Pier, Marina Helipad, Overlook Deck, and Rooftop Helipads)
+    const groundY = this.getPlayerGroundHeight(this.playerX, this.playerZ, this.playerY);
 
     this.playerY += this.playerVy * dt;
     if (this.playerY <= groundY) {
       this.playerY = groundY;
       this.playerVy = 0;
       this.playerGrounded = true;
+    } else if (this.playerY > groundY + 0.35) {
+      this.playerGrounded = false;
     }
 
     this.playerRig.root.position.set(this.playerX, this.playerY, this.playerZ);
@@ -1994,7 +2210,7 @@ export class AfterhoursEngine {
       speed: actualSpeed,
       isSprinting,
       isGrounded: this.playerGrounded,
-      isAiming: this.mouseDown || this.pointerLocked,
+      isAiming: this.mouseDown || this.touchInput.shoot || this.pointerLocked,
       twoHandedWeapon: WEAPONS[this.equippedWeapon].twoHanded,
       recoilKick: this.recoilKick,
       isReloading: this.isReloading,
@@ -2005,31 +2221,75 @@ export class AfterhoursEngine {
 
   private stepPlayerDriving(dt: number) {
     const v = this.activeVehicle!;
-    let throttle = 0;
-    let steer = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle -= 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
-    const handbrake = this.keys.has('Space');
 
-    stepVehiclePhysics(
-      v,
-      dt,
-      throttle,
-      steer,
-      handbrake,
-      this.world.colliders,
-      this.world.groundHeightAt,
-      this.atmosphere.nightBlend,
-      this.elapsed,
-      (impactStrength) => {
-        this.audio.playCollision(impactStrength);
-        this.camShake = Math.min(0.65, impactStrength * 0.02);
-        v.health = Math.max(10, v.health - impactStrength * 0.55);
-        this.spawnSparks(v.x, v.y + 0.6, v.z, 10);
-      }
-    );
+    if (v.spec.id === 'helicopter') {
+      let throttle = this.touchInput.moveY;
+      let steer = -this.touchInput.moveX;
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle += 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle -= 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
+
+      const heliInput: HelicopterControlsInput = {
+        throttle: THREE.MathUtils.clamp(throttle, -1, 1),
+        steer: THREE.MathUtils.clamp(steer, -1, 1),
+        ascend: this.keys.has('Space') || this.touchInput.heliAscend,
+        descend:
+          this.keys.has('ControlLeft') ||
+          this.keys.has('ControlRight') ||
+          this.touchInput.heliDescend,
+        boost:
+          this.keys.has('ShiftLeft') ||
+          this.keys.has('ShiftRight') ||
+          this.touchInput.heliBoost,
+      };
+
+      stepHelicopterPhysics(
+        v,
+        dt,
+        true,
+        heliInput,
+        this.world.colliders,
+        this.world.landingSurfaces,
+        this.world.groundHeightAt,
+        this.atmosphere.nightBlend,
+        this.elapsed,
+        (impactStrength) => {
+          this.audio.playCollision(impactStrength);
+          this.camShake = Math.min(0.6, impactStrength * 0.025);
+          v.health = Math.max(15, v.health - impactStrength * 0.6);
+          this.spawnSparks(v.x, v.y + 0.8, v.z, 8);
+        }
+      );
+    } else {
+      let throttle = this.touchInput.moveY;
+      let steer = -this.touchInput.moveX;
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle += 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle -= 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
+      throttle = THREE.MathUtils.clamp(throttle, -1, 1);
+      steer = THREE.MathUtils.clamp(steer, -1, 1);
+      const handbrake = this.keys.has('Space') || this.touchInput.jump;
+
+      stepVehiclePhysics(
+        v,
+        dt,
+        throttle,
+        steer,
+        handbrake,
+        this.world.colliders,
+        this.world.groundHeightAt,
+        this.atmosphere.nightBlend,
+        this.elapsed,
+        (impactStrength) => {
+          this.audio.playCollision(impactStrength);
+          this.camShake = Math.min(0.65, impactStrength * 0.02);
+          v.health = Math.max(10, v.health - impactStrength * 0.55);
+          this.spawnSparks(v.x, v.y + 0.6, v.z, 10);
+        }
+      );
+    }
 
     // Sync logical player coords; rig stays attached cleanly inside v.bodyGroup at v.seatOffset
     this.playerX = v.x;
@@ -2051,7 +2311,7 @@ export class AfterhoursEngine {
 
     // Gas Station auto-repair
     const distGas = Math.hypot(v.x - GAS_STATION_LOCATION.x, v.z - GAS_STATION_LOCATION.z);
-    if (distGas < 7.5 && Math.abs(v.speed) < 3) {
+    if (distGas < 7.5 && Math.abs(v.speed) < 3 && v.y < 3) {
       this.gasHealTimer += dt;
       if (this.gasHealTimer > 1.0 && (v.health < 100 || this.armor < 50)) {
         this.gasHealTimer = 0;
@@ -2146,8 +2406,31 @@ export class AfterhoursEngine {
           );
         }
       } else {
-        // Parked cars decelerate gently; moored yachts bob naturally on waves
-        if (v.spec.id === 'yacht' || Math.abs(v.speed) > 0.1 || Math.hypot(v.vx, v.vz) > 0.1) {
+        // Parked helicopters coast down rotors & settle smoothly; moored yachts bob on waves
+        if (v.spec.id === 'helicopter' && v.heli) {
+          if (
+            v.heli.rotorRpm > 0.001 ||
+            v.heli.altAboveGround > 0.12 ||
+            Math.hypot(v.vx, v.vz) > 0.05 ||
+            Math.abs(v.heli.vy) > 0.05
+          ) {
+            stepHelicopterPhysics(
+              v,
+              dt,
+              false,
+              { throttle: 0, steer: 0, ascend: false, descend: false, boost: false },
+              this.world.colliders,
+              this.world.landingSurfaces,
+              this.world.groundHeightAt,
+              this.atmosphere.nightBlend,
+              this.elapsed
+            );
+          } else {
+            const night = this.atmosphere.nightBlend > 0.35;
+            v.headlightMat.emissiveIntensity = night ? 0.9 : 0.2;
+            v.heli.navStrobeMat.emissiveIntensity = night ? 0.8 : 0.2;
+          }
+        } else if (v.spec.id === 'yacht' || Math.abs(v.speed) > 0.1 || Math.hypot(v.vx, v.vz) > 0.1) {
           stepVehiclePhysics(
             v,
             dt,
@@ -2588,14 +2871,17 @@ export class AfterhoursEngine {
   private stepCamera(dt: number) {
     const inCar = Boolean(this.activeVehicle);
     const inYacht = this.activeVehicle?.spec.id === 'yacht';
+    const inHeli = this.activeVehicle?.spec.id === 'helicopter';
     const seated = Boolean(this.seatedSpot);
     const indoor = !inCar && this.world.isInsideInterior(this.playerX, this.playerZ);
     const baseDist = indoor
       ? Math.min(this.settings.cameraDistance, 2.75)
       : seated
       ? Math.min(this.settings.cameraDistance, 3.8)
-      : this.settings.cameraDistance + (inYacht ? 7.5 : inCar ? 1.8 : 0);
-    const focusY = inYacht
+      : this.settings.cameraDistance + (inHeli ? 9.2 : inYacht ? 7.5 : inCar ? 1.8 : 0);
+    const focusY = inHeli
+      ? this.playerY + 2.0
+      : inYacht
       ? this.playerY + 2.35
       : inCar
       ? this.playerY + 1.35
@@ -2608,10 +2894,12 @@ export class AfterhoursEngine {
       let diff = desiredYaw - this.camYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.camYaw += diff * Math.min(1, dt * 1.8);
+      this.camYaw += diff * Math.min(1, dt * (inHeli ? 1.4 : 1.8));
     }
 
-    const targetFov = inCar
+    const targetFov = inHeli
+      ? 60 + Math.min(12, Math.abs(this.activeVehicle!.speed) * 0.2)
+      : inCar
       ? 58 + Math.min(14, Math.abs(this.activeVehicle!.speed) * 0.28)
       : this.mouseDown && !seated
       ? 52
@@ -2694,7 +2982,7 @@ export class AfterhoursEngine {
           const nearCar = this.findNearestVehicle(4.2);
           if (nearCar) {
             interactPrompt =
-              nearCar.spec.id === 'yacht'
+              nearCar.spec.id === 'yacht' || nearCar.spec.id === 'helicopter'
                 ? `[E] Board ${nearCar.spec.name}`
                 : `[E] Enter ${nearCar.spec.name}`;
             interactKind = 'vehicle';
@@ -2729,6 +3017,7 @@ export class AfterhoursEngine {
     // Minimap blips
     const blips: MinimapBlip[] = [];
     for (const g of GARAGE_LOCATIONS) blips.push({ x: g.x, z: g.z, kind: 'garage' });
+    for (const h of HELIPAD_ZONES) blips.push({ x: h.x, z: h.z, kind: 'helipad' });
     blips.push({ x: BOUTIQUE_LOCATION.x, z: BOUTIQUE_LOCATION.z, kind: 'boutique' });
     blips.push({ x: GAS_STATION_LOCATION.x, z: GAS_STATION_LOCATION.z, kind: 'gas' });
     if (!this.activeMission) {
@@ -2759,6 +3048,7 @@ export class AfterhoursEngine {
     const spec = WEAPONS[this.equippedWeapon];
     const nearestPolice = this.getNearestPoliceDistance();
     const maxCool = 14 + this.wantedLevel * 4;
+    const isHelicopter = this.activeVehicle?.spec.id === 'helicopter';
 
     this.onHudUpdate({
       phase: this.phase,
@@ -2771,6 +3061,7 @@ export class AfterhoursEngine {
         this.wantedLevel > 0 ? THREE.MathUtils.clamp(this.wantedCooldown / maxCool, 0, 1) : 0,
       policeSearching: this.wantedLevel > 0 && nearestPolice > 52,
       inVehicle: Boolean(this.activeVehicle),
+      isHelicopter,
       vehicleName: this.activeVehicle ? this.activeVehicle.spec.name : '',
       vehicleColor: this.activeVehicle ? this.activeVehicle.colorHex : '#c9562b',
       vehicleSpeedKmh: this.activeVehicle
@@ -2780,6 +3071,10 @@ export class AfterhoursEngine {
       headlightsOn: this.activeVehicle
         ? this.activeVehicle.headlightsOn || this.atmosphere.nightBlend > 0.35
         : false,
+      altitudeMeters: isHelicopter ? Math.max(0, Math.round(this.activeVehicle!.y)) : 0,
+      rotorRpm: isHelicopter ? this.activeVehicle!.heli?.rotorRpm ?? 0 : 0,
+      heliLandedSafe: isHelicopter ? this.activeVehicle!.heli?.landedSafe ?? true : true,
+      heliNearestPad: isHelicopter ? this.activeVehicle!.heli?.nearestPadName ?? null : null,
       equippedWeapon: this.equippedWeapon,
       ammoInMag: ammo.mag,
       reserveAmmo: ammo.reserve,

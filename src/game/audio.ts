@@ -16,6 +16,15 @@ export class AfterhoursAudio {
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
 
+  // Helicopter Rotor & Turbine Synth
+  private heliTurbineOsc: OscillatorNode | null = null;
+  private heliTurbineGain: GainNode | null = null;
+  private heliRotorSrc: AudioBufferSourceNode | null = null;
+  private heliRotorFilter: BiquadFilterNode | null = null;
+  private heliRotorGain: GainNode | null = null;
+  private heliChopOsc: OscillatorNode | null = null;
+  private heliChopDepth: GainNode | null = null;
+
   private volume = 0.7;
   private musicEnabled = true;
   private muted = false;
@@ -73,6 +82,42 @@ export class AfterhoursAudio {
     this.engineGain.connect(this.masterGain);
     this.engineOsc.start();
     this.engineSubOsc.start();
+
+    // Helicopter Turbine + Rhythmic Rotor Chop Synth
+    this.heliTurbineOsc = this.ctx.createOscillator();
+    this.heliTurbineOsc.type = 'triangle';
+    this.heliTurbineOsc.frequency.value = 180;
+    this.heliTurbineGain = this.ctx.createGain();
+    this.heliTurbineGain.gain.value = 0;
+    this.heliTurbineOsc.connect(this.heliTurbineGain);
+    this.heliTurbineGain.connect(this.masterGain);
+    this.heliTurbineOsc.start();
+
+    this.heliRotorSrc = this.ctx.createBufferSource();
+    this.heliRotorSrc.buffer = this.noiseBuffer;
+    this.heliRotorSrc.loop = true;
+    this.heliRotorFilter = this.ctx.createBiquadFilter();
+    this.heliRotorFilter.type = 'lowpass';
+    this.heliRotorFilter.frequency.value = 240;
+    this.heliRotorFilter.Q.value = 2.4;
+
+    this.heliRotorGain = this.ctx.createGain();
+    this.heliRotorGain.gain.value = 0;
+
+    // LFO creates realistic blade-slap chop rate proportional to rotor RPM
+    this.heliChopOsc = this.ctx.createOscillator();
+    this.heliChopOsc.type = 'sine';
+    this.heliChopOsc.frequency.value = 14;
+    this.heliChopDepth = this.ctx.createGain();
+    this.heliChopDepth.gain.value = 0;
+    this.heliChopOsc.connect(this.heliChopDepth);
+    this.heliChopDepth.connect(this.heliRotorFilter.frequency);
+
+    this.heliRotorSrc.connect(this.heliRotorFilter);
+    this.heliRotorFilter.connect(this.heliRotorGain);
+    this.heliRotorGain.connect(this.masterGain);
+    this.heliRotorSrc.start();
+    this.heliChopOsc.start();
 
     // Ambient Ocean Surf Loop
     const oceanSrc = this.ctx.createBufferSource();
@@ -132,14 +177,16 @@ export class AfterhoursAudio {
     distToOcean: number,
     rainAmount: number,
     nearestPoliceDist: number,
-    isPlaying: boolean
+    isPlaying: boolean,
+    heliRotorRpm = 0,
+    heliLoad = 0
   ) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
 
-    // Engine RPM synthesis
+    // Ground/Marine Engine RPM synthesis (cars, bikes, yacht)
     if (this.engineGain && this.engineOsc && this.engineSubOsc && this.engineFilter) {
-      if (inVehicle && isPlaying) {
+      if (inVehicle && vehicleClass !== 'helicopter' && isPlaying) {
         const baseFreq =
           vehicleClass === 'yacht'
             ? 36
@@ -160,6 +207,34 @@ export class AfterhoursAudio {
         this.engineGain.gain.setTargetAtTime(0.065 + Math.min(speedAbs / 50, 1) * 0.07, now, 0.08);
       } else {
         this.engineGain.gain.setTargetAtTime(0, now, 0.08);
+      }
+    }
+
+    // Helicopter Turbine & Rotor Blade Audio (active even during spool-down after exit!)
+    if (
+      this.heliTurbineOsc &&
+      this.heliTurbineGain &&
+      this.heliRotorFilter &&
+      this.heliRotorGain &&
+      this.heliChopOsc &&
+      this.heliChopDepth
+    ) {
+      if (heliRotorRpm > 0.015 && isPlaying) {
+        const rpm = Math.min(1.15, heliRotorRpm);
+        const insideScale = inVehicle && vehicleClass === 'helicopter' ? 1.0 : 0.45;
+        const turbinePitch = 135 + rpm * 240 + heliLoad * 55;
+        this.heliTurbineOsc.frequency.setTargetAtTime(turbinePitch, now, 0.08);
+        this.heliTurbineGain.gain.setTargetAtTime(rpm * 0.028 * insideScale, now, 0.08);
+
+        // Blade chop rate scales from slow thump (3 Hz) during startup to rapid chop (17.5 Hz) at flight RPM
+        const chopHz = 2.8 + rpm * 14.2 + heliLoad * 2.5;
+        this.heliChopOsc.frequency.setTargetAtTime(chopHz, now, 0.06);
+        this.heliChopDepth.gain.setTargetAtTime(110 + rpm * 190, now, 0.08);
+        this.heliRotorFilter.frequency.setTargetAtTime(160 + rpm * 240 + heliLoad * 120, now, 0.08);
+        this.heliRotorGain.gain.setTargetAtTime((0.03 + rpm * 0.13 + heliLoad * 0.04) * insideScale, now, 0.08);
+      } else {
+        this.heliTurbineGain.gain.setTargetAtTime(0, now, 0.12);
+        this.heliRotorGain.gain.setTargetAtTime(0, now, 0.12);
       }
     }
 

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getOceanWaveHeight } from './atmosphere';
 import { VEHICLES } from './constants';
+import { buildHelicopterRig, type HelicopterHandles } from './helicopter';
 import type { VehicleClass, VehicleSpec } from './types';
 import type { ColliderBox } from './world';
 
@@ -19,6 +20,7 @@ export interface VehicleEntity {
   wakeMat?: THREE.MeshBasicMaterial;
   sirenBarL?: THREE.MeshStandardMaterial;
   sirenBarR?: THREE.MeshStandardMaterial;
+  heli?: HelicopterHandles;
   seatOffset: THREE.Vector3;
   colorHex: string;
 
@@ -312,6 +314,8 @@ function getCarSeatOffset(vehicleClass: VehicleClass): THREE.Vector3 {
       return new THREE.Vector3(0, 0.74, -0.28);
     case 'yacht':
       return new THREE.Vector3(0, 1.38, -0.35);
+    case 'helicopter':
+      return new THREE.Vector3(0.42, 0.72, 0.85);
     case 'supercar':
       return new THREE.Vector3(0.36, 0.2, -0.06);
     case 'coupe':
@@ -346,8 +350,8 @@ export function createVehicleEntity(
   const bodyGroup = new THREE.Group();
   group.add(bodyGroup);
 
-  // Ground contact shadow (cars/bikes only — boats sit on ocean water)
-  if (vehicleClass !== 'yacht') {
+  // Ground contact shadow (cars/bikes only — boats sit on ocean water, helicopters use dynamic downwash dust)
+  if (vehicleClass !== 'yacht' && vehicleClass !== 'helicopter') {
     const shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(spec.width * 1.35, spec.length * 1.2),
       new THREE.MeshBasicMaterial({
@@ -405,9 +409,30 @@ export function createVehicleEntity(
   let wakeMat: THREE.MeshBasicMaterial | undefined;
   let sirenBarL: THREE.MeshStandardMaterial | undefined;
   let sirenBarR: THREE.MeshStandardMaterial | undefined;
+  let heli: HelicopterHandles | undefined;
   const seatOffset = getCarSeatOffset(vehicleClass);
 
-  if (vehicleClass === 'yacht') {
+  if (vehicleClass === 'helicopter') {
+    const built = buildHelicopterRig(
+      paintMat,
+      glassMat,
+      trimMat,
+      interiorMat,
+      sharedChromeMat,
+      headlightMat,
+      taillightMat,
+      contactShadowTex,
+      isSoftwareGl
+    );
+    // Transfer built children into existing bodyGroup & extras into group
+    while (built.bodyGroup.children.length > 0) {
+      bodyGroup.add(built.bodyGroup.children[0]);
+    }
+    for (const extra of built.groupExtras) {
+      group.add(extra);
+    }
+    heli = built.handles;
+  } else if (vehicleClass === 'yacht') {
     const hullWhiteMat = new THREE.MeshPhysicalMaterial({
       color: '#f4f1ea',
       roughness: 0.16,
@@ -935,7 +960,7 @@ export function createVehicleEntity(
 
   // Zero-GPU-light additive headlight projection cones on the road ahead
   let headlightBeamMat: THREE.MeshBasicMaterial | null = null;
-  if (role !== 'traffic') {
+  if (role !== 'traffic' && vehicleClass !== 'helicopter') {
     headlightBeamMat = new THREE.MeshBasicMaterial({
       color: '#ffefcc',
       transparent: true,
@@ -977,6 +1002,7 @@ export function createVehicleEntity(
     wakeMat,
     sirenBarL,
     sirenBarR,
+    heli,
     seatOffset,
     colorHex: finalColor,
     x,
@@ -1183,8 +1209,8 @@ export function stepVehiclePhysics(
   v.vz = nFwdZ * fwdSpeed + nRightZ * latSpeed;
   v.speed = fwdSpeed;
 
-  const nextX = THREE.MathUtils.clamp(v.x + v.vx * dt, -84, 182);
-  const nextZ = THREE.MathUtils.clamp(v.z + v.vz * dt, -172, 224);
+  const nextX = THREE.MathUtils.clamp(v.x + v.vx * dt, -84, 190);
+  const nextZ = THREE.MathUtils.clamp(v.z + v.vz * dt, -172, 318);
 
   const radius = spec.width * 0.55;
   let resolvedX = nextX;
@@ -1192,6 +1218,7 @@ export function stepVehiclePhysics(
   let collided = false;
 
   for (const box of colliders) {
+    if ((box.minY ?? 0) > 2.8) continue;
     const closestX = THREE.MathUtils.clamp(resolvedX, box.minX, box.maxX);
     const closestZ = THREE.MathUtils.clamp(resolvedZ, box.minZ, box.maxZ);
     const dx = resolvedX - closestX;

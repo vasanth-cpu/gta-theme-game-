@@ -224,6 +224,21 @@ export const VEHICLES: Record<VehicleClass, VehicleSpec> = {
     defaultColor: '#1b3854',
     mass: 9500,
   },
+  helicopter: {
+    id: 'helicopter',
+    name: 'Bellator H145 Executive',
+    subtitle: 'Twin-Turbine Utility & VIP Helicopter',
+    maxSpeed: 58,
+    accel: 22,
+    brake: 24,
+    turnSpeed: 2.1,
+    grip: 4.5,
+    length: 11.4,
+    width: 2.6,
+    height: 3.4,
+    defaultColor: '#1b2638',
+    mass: 3200,
+  },
 };
 
 export const VEHICLE_PAINTS = [
@@ -259,6 +274,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   masterVolume: 0.7,
   musicEnabled: true,
   shadowsEnabled: true,
+  touchControlsMode: 'auto',
 };
 
 export const SKIN_TONES = [
@@ -294,6 +310,15 @@ export const GARAGE_LOCATIONS = [
 export const BOUTIQUE_LOCATION = { name: 'Atelier Sol Boutique', x: 18, z: -22 };
 export const GAS_STATION_LOCATION = { name: 'Pacific Fuel & Service', x: -34, z: 118 };
 
+export const HELIPAD_ZONES = [
+  { id: 'airport_pad', name: 'Sunset Bay Airport Helipad', x: -34, y: 0.14, z: 246, radius: 9.5 },
+  { id: 'marina_pad', name: 'Marina Bay Helipad', x: -86, y: 1.4, z: -24, radius: 8.5 },
+  { id: 'khalifa_pad', name: 'Solis Khalifa Skydeck Helipad', x: 11, y: 186.5, z: -23.5, radius: 8.5 },
+  { id: 'hotel_north_pad', name: 'Azure Crown Hotel Helipad', x: 58, y: 132.5, z: -92, radius: 7.5 },
+  { id: 'meridian_pad', name: 'Meridian Tower Helipad', x: 17.2, y: 122.5, z: -92, radius: 7.5 },
+  { id: 'skyline_east_pad', name: 'Apex Grand Hotel Helipad', x: 112, y: 142.5, z: -36, radius: 7.5 },
+];
+
 export const MAP_LANDMARKS = [
   { label: 'Marina Pier & Yachts', x: -104, z: 36, kind: 'pier' as const },
   { label: 'Sunset Ocean Lounge', x: -79, z: 8, kind: 'scenic' as const },
@@ -301,6 +326,7 @@ export const MAP_LANDMARKS = [
   { label: 'Miramar Park', x: 11, z: 107, kind: 'park' as const },
   { label: 'Harbor Bridge', x: 12, z: -120, kind: 'bridge' as const },
   { label: 'Industrial Docks', x: -18, z: 192, kind: 'docks' as const },
+  { label: 'Sunset Bay Airport', x: 18, z: 272, kind: 'airport' as const },
 ];
 
 export const MISSIONS: MissionObjective[] = [
@@ -597,13 +623,14 @@ export const COLLECTIBLE_COORDS: { x: number; z: number; hint: string }[] = [
 ];
 
 export function getDistrictName(x: number, z: number): string {
+  if (z > 224) return 'Sunset Bay International Airport';
   if (x < -84) return 'Pacific Beach & Marina';
   if (x < -56 && z > -135 && z < 145) return 'Oceanfront Boulevard';
-  if (z < -95) return 'Harbor Bridge & Tunnel';
+  if (z < -95) return 'Harbor Bridge & Skyline';
   if (z > 148) return 'Industrial Docks';
-  if (x > 64 && z < 75) return 'Vista Hills Villas';
-  if (x >= -10 && x <= 68 && z >= 75 && z <= 148) return 'Miramar Park';
-  if (x > 22 && z >= -80 && z <= 75) return 'Sunset Strip & Nightlife';
+  if (x > 64 && z < 75) return 'Vista Hills Luxury Towers';
+  if (x >= -10 && x <= 68 && z >= 75 && z <= 148) return 'Miramar Park & Midtown';
+  if (x > 22 && z >= -80 && z <= 75) return 'Sunset Strip & Plaza';
   return 'Downtown Financial Core';
 }
 

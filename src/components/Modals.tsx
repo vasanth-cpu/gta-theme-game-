@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { Check, Play, RotateCcw, Settings, ShieldAlert, X } from 'lucide-react';
+import {
+  Check,
+  Maximize2,
+  Minimize2,
+  Play,
+  RotateCcw,
+  Settings,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import {
   HAIR_COLORS,
   JACKET_COLORS,
@@ -21,6 +30,7 @@ import type {
   PantsStyle,
   ShoesStyle,
   TimeOfDayPreset,
+  TouchControlsMode,
   VehicleClass,
   WeaponId,
   WeatherPreset,
@@ -28,6 +38,9 @@ import type {
 
 interface TitleOverlayProps {
   hasSave: boolean;
+  isFullscreen: boolean;
+  fullscreenSupported: boolean;
+  onToggleFullscreen: () => void;
   onContinue: () => void;
   onNewGame: () => void;
   onOpenSettings: () => void;
@@ -35,12 +48,15 @@ interface TitleOverlayProps {
 
 export function TitleOverlay({
   hasSave,
+  isFullscreen,
+  fullscreenSupported,
+  onToggleFullscreen,
   onContinue,
   onNewGame,
   onOpenSettings,
 }: TitleOverlayProps) {
   return (
-    <div className="absolute inset-0 z-20 flex flex-col justify-between p-10">
+    <div className="absolute inset-0 z-20 flex flex-col justify-between p-5 sm:p-10">
       {/* Measured atmospheric left scrim so typography pops against live 3D coastline */}
       <div
         className="pointer-events-none absolute inset-0"
@@ -51,13 +67,13 @@ export function TitleOverlay({
       />
 
       <div className="relative z-10 flex items-center justify-between text-xs tracking-wider text-white/55">
-        <span>Sunset Bay Coastal District</span>
-        <span>16:9 Desktop Edition</span>
+        <span>Sunset Bay Metropolis &amp; Airport</span>
+        <span>{isFullscreen ? 'Fullscreen Active' : 'Full-Viewport 3D'}</span>
       </div>
 
       <div className="relative z-10 max-w-lg">
         {/* Bespoke inline SVG Title Lockup */}
-        <svg viewBox="0 0 540 96" className="w-[420px] max-w-full overflow-visible">
+        <svg viewBox="0 0 540 96" className="w-[300px] max-w-full overflow-visible sm:w-[420px]">
           <text
             x="0"
             y="72"
@@ -72,16 +88,16 @@ export function TitleOverlay({
           <rect x="2" y="84" width="110" height="3" fill="#e5a345" />
         </svg>
 
-        <p className="mt-4 max-w-md text-sm leading-relaxed text-[#dfd8cb]/85">
-          The city never sleeps. Neither do its secrets. Drive the Pacific coast at golden hour,
-          customize your crew look, and navigate Sunset Bay&apos;s criminal underworld.
+        <p className="mt-3 max-w-md text-xs leading-relaxed text-[#dfd8cb]/85 sm:mt-4 sm:text-sm">
+          Explore Sunset Bay&apos;s skyscraper skyline, pilot the Bellator helicopter across rooftop
+          helipads, drive exotic cars to the international airport, and rule the coast.
         </p>
 
-        <div className="mt-8 flex flex-wrap items-center gap-3">
+        <div className="mt-6 flex flex-wrap items-center gap-2.5 sm:mt-8 sm:gap-3">
           {hasSave && (
             <button
               onClick={onContinue}
-              className="flex items-center gap-2.5 rounded-lg bg-[#e5a345] px-6 py-3 text-sm font-semibold text-[#111317] transition hover:bg-[#f0b45a] active:scale-[0.99]"
+              className="flex items-center gap-2.5 rounded-lg bg-[#e5a345] px-5 py-2.5 text-sm font-semibold text-[#111317] transition hover:bg-[#f0b45a] active:scale-[0.99] sm:px-6 sm:py-3"
             >
               <Play className="h-4 w-4 fill-current" />
               Continue
@@ -89,7 +105,7 @@ export function TitleOverlay({
           )}
           <button
             onClick={onNewGame}
-            className={`flex items-center gap-2 rounded-lg px-6 py-3 text-sm font-semibold transition active:scale-[0.99] ${
+            className={`flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-semibold transition active:scale-[0.99] sm:px-6 sm:py-3 ${
               hasSave
                 ? 'border border-white/20 bg-[#141820]/90 text-white hover:bg-[#1d232e]'
                 : 'bg-[#e5a345] text-[#111317] hover:bg-[#f0b45a]'
@@ -100,17 +116,35 @@ export function TitleOverlay({
           </button>
           <button
             onClick={onOpenSettings}
-            className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#12161e]/90 px-4 py-3 text-sm font-medium text-white/85 transition hover:bg-[#1c222d] hover:text-white"
+            className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#12161e]/90 px-4 py-2.5 text-sm font-medium text-white/85 transition hover:bg-[#1c222d] hover:text-white sm:py-3"
           >
             <Settings className="h-4 w-4" />
             Settings
           </button>
+          {fullscreenSupported && (
+            <button
+              onClick={onToggleFullscreen}
+              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#12161e]/90 px-4 py-2.5 text-sm font-medium text-white/85 transition hover:bg-[#1c222d] hover:text-white sm:py-3"
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="h-4 w-4" />
+                  Exit Fullscreen
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="h-4 w-4" />
+                  Fullscreen
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="relative z-10 text-xs tracking-wide text-white/55">
-        WASD Move · Mouse Look · Shift Sprint · Space Jump/Brake · E Interact · Click Shoot · R
-        Reload · M Map &amp; GPS · Tab Inventory · Esc Menu
+      <div className="relative z-10 text-[11px] tracking-wide text-white/55 sm:text-xs">
+        WASD Move · Mouse Look · Shift Sprint/Boost · Space Jump/Ascend · Ctrl Descend · E
+        Interact/Exit · Click Shoot · R Reload · M Map · Tab Inventory · Esc Menu
       </div>
     </div>
   );
@@ -119,6 +153,9 @@ export function TitleOverlay({
 interface PauseSettingsModalProps {
   settings: GameSettings;
   fromTitle: boolean;
+  isFullscreen: boolean;
+  fullscreenSupported: boolean;
+  onToggleFullscreen: () => void;
   onUpdateSettings: (next: GameSettings) => void;
   onResume: () => void;
   onSave: () => void;
@@ -128,6 +165,9 @@ interface PauseSettingsModalProps {
 export function PauseSettingsModal({
   settings,
   fromTitle,
+  isFullscreen,
+  fullscreenSupported,
+  onToggleFullscreen,
   onUpdateSettings,
   onResume,
   onSave,
@@ -140,15 +180,15 @@ export function PauseSettingsModal({
   };
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-6">
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-3 sm:p-6">
       <div className="w-full max-w-2xl rounded-xl border border-white/12 bg-[#101319] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5 sm:px-6 sm:py-4">
           <div>
-            <h2 className="font-display text-2xl font-semibold tracking-wider text-[#f3eee4]">
+            <h2 className="font-display text-xl font-semibold tracking-wider text-[#f3eee4] sm:text-2xl">
               {fromTitle ? 'SETTINGS' : 'PAUSED · SETTINGS'}
             </h2>
             <p className="text-xs text-white/50">
-              Adjust lighting, weather, camera distance, and audio
+              Adjust lighting, weather, fullscreen display, camera, touch controls, and audio
             </p>
           </div>
           <button
@@ -159,7 +199,7 @@ export function PauseSettingsModal({
           </button>
         </div>
 
-        <div className="ah-scroll grid max-h-[64vh] grid-cols-2 gap-6 overflow-y-auto p-6">
+        <div className="ah-scroll grid max-h-[64vh] grid-cols-1 gap-5 overflow-y-auto p-5 sm:grid-cols-2 sm:gap-6 sm:p-6">
           {/* Time of Day */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
@@ -312,6 +352,72 @@ export function PauseSettingsModal({
               />
             </label>
           </div>
+
+          {/* Touch Controls Mode */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-white/85">Mobile Touch Controls</span>
+              <span className="text-[10px] text-white/50">
+                {settings.touchControlsMode === 'auto'
+                  ? 'Touchscreen Auto'
+                  : settings.touchControlsMode === 'on'
+                  ? 'Always On'
+                  : 'Off'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-[#090b0f] p-1">
+              {(
+                [
+                  ['auto', 'Auto'],
+                  ['on', 'On'],
+                  ['off', 'Off'],
+                ] as [TouchControlsMode, string][]
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  onClick={() => set('touchControlsMode', val)}
+                  className={`rounded-md px-2.5 py-2 text-xs font-medium transition ${
+                    settings.touchControlsMode === val
+                      ? 'bg-[#e5a345] text-[#111317]'
+                      : 'text-white/65 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Fullscreen Mode */}
+          <div className="flex flex-col justify-between space-y-2">
+            <span className="text-xs font-semibold text-white/85">Display &amp; Fullscreen</span>
+            {fullscreenSupported ? (
+              <button
+                onClick={onToggleFullscreen}
+                className={`flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition ${
+                  isFullscreen
+                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'border-white/15 bg-white/5 text-white hover:bg-white/12'
+                }`}
+              >
+                {isFullscreen ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    Exit Fullscreen
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    Enter Fullscreen
+                  </>
+                )}
+              </button>
+            ) : (
+              <div className="rounded-lg border border-white/10 bg-[#090b0f] px-3 py-2 text-[11px] text-white/50">
+                Full-viewport mode active (browser fullscreen unavailable here)
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center justify-between border-t border-white/10 px-6 py-4">
@@ -377,12 +483,12 @@ export function InventoryWardrobeModal({
   };
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-6">
-      <div className="flex h-[82vh] w-full max-w-4xl flex-col rounded-xl border border-white/12 bg-[#101319] shadow-2xl">
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-3 sm:p-6">
+      <div className="flex h-[88vh] w-full max-w-4xl flex-col rounded-xl border border-white/12 bg-[#101319] shadow-2xl sm:h-[82vh]">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
-          <div className="flex items-center gap-6">
-            <h2 className="font-display text-2xl font-semibold tracking-wider text-[#f3eee4]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-6 sm:py-4">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-6">
+            <h2 className="font-display text-xl font-semibold tracking-wider text-[#f3eee4] sm:text-2xl">
               LOADOUT &amp; STYLE
             </h2>
             <div className="flex gap-1 rounded-lg bg-[#090b0f] p-1">
@@ -396,7 +502,7 @@ export function InventoryWardrobeModal({
                 <button
                   key={key}
                   onClick={() => setTab(key)}
-                  className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition ${
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition sm:px-3.5 ${
                     tab === key ? 'bg-[#e5a345] text-[#111317]' : 'text-white/65 hover:text-white'
                   }`}
                 >
@@ -406,7 +512,7 @@ export function InventoryWardrobeModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 sm:gap-4">
             <span className="font-mono-hud text-sm font-bold text-[#e5a345]">
               ${hud.money.toLocaleString()}
             </span>
@@ -420,10 +526,10 @@ export function InventoryWardrobeModal({
         </div>
 
         {/* Body */}
-        <div className="ah-scroll flex-1 overflow-y-auto p-6">
+        <div className="ah-scroll flex-1 overflow-y-auto p-4 sm:p-6">
           {tab === 'weapons' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-white/60">
                   Select a firearm or use keys 1–5 in-game to swap instantly.
                 </p>
@@ -436,7 +542,7 @@ export function InventoryWardrobeModal({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3.5">
                 {WEAPON_ORDER.map((id, i) => {
                   const spec = WEAPONS[id];
                   const ammo = weaponAmmo[id];
@@ -480,7 +586,7 @@ export function InventoryWardrobeModal({
           )}
 
           {tab === 'wardrobe' && (
-            <div className="grid grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
               {/* Hair & Face */}
               <div className="space-y-4">
                 <div>
@@ -775,6 +881,7 @@ export function GarageModal({ onSpawnVehicle, onClose }: GarageModalProps) {
     'pickup',
     'motorcycle',
     'yacht',
+    'helicopter',
   ];
   const [selectedClass, setSelectedClass] = useState<VehicleClass>('supercar');
   const [selectedColor, setSelectedColor] = useState<string>(VEHICLES.supercar.defaultColor);
@@ -782,15 +889,15 @@ export function GarageModal({ onSpawnVehicle, onClose }: GarageModalProps) {
   const spec = VEHICLES[selectedClass];
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-6">
-      <div className="w-full max-w-3xl rounded-xl border border-white/12 bg-[#101319] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-3 sm:p-6">
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-white/12 bg-[#101319] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5 sm:px-6 sm:py-4">
           <div>
-            <h2 className="font-display text-2xl font-semibold tracking-wider text-[#f3eee4]">
-              PRIVATE GARAGE
+            <h2 className="font-display text-xl font-semibold tracking-wider text-[#f3eee4] sm:text-2xl">
+              PRIVATE GARAGE &amp; HELIPORT
             </h2>
             <p className="text-xs text-white/55">
-              Choose a vehicle and metallic finish for immediate delivery
+              Choose a vehicle, yacht, or helicopter with metallic finish for immediate delivery
             </p>
           </div>
           <button
@@ -801,9 +908,9 @@ export function GarageModal({ onSpawnVehicle, onClose }: GarageModalProps) {
           </button>
         </div>
 
-        <div className="grid grid-cols-5 gap-5 p-6">
+        <div className="ah-scroll grid grid-cols-1 gap-4 overflow-y-auto p-5 md:grid-cols-5 md:gap-5 md:p-6">
           {/* Vehicle List */}
-          <div className="col-span-3 grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 md:col-span-3">
             {selectable.map((cls) => {
               const v = VEHICLES[cls];
               const active = selectedClass === cls;
@@ -828,7 +935,7 @@ export function GarageModal({ onSpawnVehicle, onClose }: GarageModalProps) {
           </div>
 
           {/* Paint & Specs */}
-          <div className="col-span-2 flex flex-col justify-between rounded-lg border border-white/10 bg-[#0b0d12] p-4">
+          <div className="flex flex-col justify-between rounded-lg border border-white/10 bg-[#0b0d12] p-4 md:col-span-2">
             <div>
               <div className="text-base font-semibold text-[#f3eee4]">{spec.name}</div>
               <div className="text-xs text-white/50">{spec.subtitle}</div>
@@ -874,7 +981,11 @@ export function GarageModal({ onSpawnVehicle, onClose }: GarageModalProps) {
               onClick={() => onSpawnVehicle(selectedClass, selectedColor)}
               className="mt-6 w-full rounded-lg bg-[#e5a345] py-2.5 text-xs font-semibold text-[#111317] transition hover:bg-[#f0b45a]"
             >
-              Deliver &amp; Drive
+              {selectedClass === 'helicopter'
+                ? 'Deliver to Nearest Helipad & Fly'
+                : selectedClass === 'yacht'
+                ? 'Deliver to Marina Pier & Sail'
+                : 'Deliver & Drive'}
             </button>
           </div>
         </div>

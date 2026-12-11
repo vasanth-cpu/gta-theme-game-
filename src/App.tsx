@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CityMapModal } from './components/CityMapModal';
 import { GameHud } from './components/GameHud';
 import {
@@ -8,9 +8,10 @@ import {
   TitleOverlay,
   WastedModal,
 } from './components/Modals';
+import { TouchControls } from './components/TouchControls';
 import { DEFAULT_APPEARANCE, DEFAULT_SETTINGS, WEAPONS } from './game/constants';
 import { AfterhoursEngine } from './game/engine';
-import type { CharacterAppearance, GameSettings, HudSnapshot } from './game/types';
+import type { CharacterAppearance, GameSettings, HudSnapshot, TouchInputState } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
@@ -22,11 +23,16 @@ const INITIAL_HUD: HudSnapshot = {
   wantedCooldownProgress: 0,
   policeSearching: false,
   inVehicle: false,
+  isHelicopter: false,
   vehicleName: '',
   vehicleColor: '#c9562b',
   vehicleSpeedKmh: 0,
   vehicleHealth: 100,
   headlightsOn: false,
+  altitudeMeters: 0,
+  rotorRpm: 0,
+  heliLandedSafe: true,
+  heliNearestPad: null,
   equippedWeapon: 'pistol',
   ammoInMag: WEAPONS.pistol.magSize,
   reserveAmmo: 90,
@@ -61,7 +67,13 @@ const INITIAL_HUD: HudSnapshot = {
   nearGarageIndex: -1,
 };
 
+function getFullscreenElement(): Element | null {
+  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
 export default function App() {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<AfterhoursEngine | null>(null);
 
@@ -71,6 +83,50 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
   const [appearance, setAppearance] = useState<CharacterAppearance>(DEFAULT_APPEARANCE);
   const [muted, setMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenSupported, setFullscreenSupported] = useState(false);
+
+  useEffect(() => {
+    const doc = document as Document & { webkitFullscreenEnabled?: boolean };
+    setFullscreenSupported(Boolean(doc.fullscreenEnabled || doc.webkitFullscreenEnabled));
+
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(getFullscreenElement()));
+    };
+    onFullscreenChange();
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (getFullscreenElement()) {
+        const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      } else {
+        const target = (stageRef.current ?? document.documentElement) as HTMLElement & {
+          webkitRequestFullscreen?: () => Promise<void> | void;
+        };
+        if (target.requestFullscreen) {
+          await target.requestFullscreen();
+        } else if (target.webkitRequestFullscreen) {
+          await target.webkitRequestFullscreen();
+        }
+      }
+    } catch {
+      // Browser/iframe blocked fullscreen; state remains synced with real document.fullscreenElement
+    } finally {
+      setIsFullscreen(Boolean(getFullscreenElement()));
+    }
+  }, []);
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -88,11 +144,31 @@ export default function App() {
     };
   }, []);
 
+  const handleTouchInput = useCallback((patch: Partial<TouchInputState>) => {
+    engineRef.current?.setTouchInput(patch);
+  }, []);
+
+  const handleTouchLook = useCallback((dx: number, dy: number) => {
+    engineRef.current?.applyTouchLook(dx, dy);
+  }, []);
+
+  const handleTouchAction = useCallback(() => {
+    engineRef.current?.triggerActionButton();
+  }, []);
+
+  const handleTouchReload = useCallback(() => {
+    engineRef.current?.triggerReloadAction();
+  }, []);
+
+  const handleToggleLights = useCallback(() => {
+    engineRef.current?.toggleVehicleLights();
+  }, []);
+
   const engine = engineRef.current;
 
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-[#08090c]">
-      {/* Strictly locked 16:9 Horizontal Landscape Viewport */}
+    <div ref={stageRef} className="fixed inset-0 h-screen w-screen overflow-hidden bg-[#08090c]">
+      {/* Full-Viewport Adaptive 3D Stage */}
       <div className="landscape-stage">
         {/* Isolated WebGL mount container */}
         <div ref={mountRef} className="h-full w-full" />
@@ -101,6 +177,9 @@ export default function App() {
         {hud.phase === 'title' && !settingsOpenFromTitle && (
           <TitleOverlay
             hasSave={hasSave}
+            isFullscreen={isFullscreen}
+            fullscreenSupported={fullscreenSupported}
+            onToggleFullscreen={toggleFullscreen}
             onContinue={() => engine?.continueGame()}
             onNewGame={() => {
               engine?.startNewGame();
@@ -115,6 +194,9 @@ export default function App() {
           <PauseSettingsModal
             settings={settings}
             fromTitle={true}
+            isFullscreen={isFullscreen}
+            fullscreenSupported={fullscreenSupported}
+            onToggleFullscreen={toggleFullscreen}
             onUpdateSettings={(next) => {
               setSettings(next);
               engine?.updateSettings(next);
@@ -129,6 +211,9 @@ export default function App() {
         <GameHud
           hud={hud}
           muted={muted}
+          isFullscreen={isFullscreen}
+          fullscreenSupported={fullscreenSupported}
+          onToggleFullscreen={toggleFullscreen}
           onToggleMute={() => {
             if (engine) setMuted(engine.toggleMute());
           }}
@@ -136,11 +221,25 @@ export default function App() {
           onOpenMap={() => engine?.setPhase('map')}
         />
 
+        {/* Mobile / Touch Controls */}
+        <TouchControls
+          hud={hud}
+          mode={settings.touchControlsMode}
+          onTouchInput={handleTouchInput}
+          onTouchLook={handleTouchLook}
+          onAction={handleTouchAction}
+          onReload={handleTouchReload}
+          onToggleLights={handleToggleLights}
+        />
+
         {/* Pause & Settings Menu */}
         {hud.phase === 'paused' && (
           <PauseSettingsModal
             settings={settings}
             fromTitle={false}
+            isFullscreen={isFullscreen}
+            fullscreenSupported={fullscreenSupported}
+            onToggleFullscreen={toggleFullscreen}
             onUpdateSettings={(next) => {
               setSettings(next);
               engine?.updateSettings(next);

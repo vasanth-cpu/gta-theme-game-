@@ -3,8 +3,11 @@ import {
   BOUTIQUE_LOCATION,
   GARAGE_LOCATIONS,
   GAS_STATION_LOCATION,
+  HELIPAD_ZONES,
 } from './constants';
+import type { LandingSurface } from './helicopter';
 import type { WorldTextures } from './textures';
+import type { HelipadZone } from './types';
 
 export interface ColliderBox {
   minX: number;
@@ -12,6 +15,7 @@ export interface ColliderBox {
   minZ: number;
   maxZ: number;
   height: number;
+  minY?: number;
 }
 
 export interface RoadSegment {
@@ -49,6 +53,8 @@ export interface SeatingSpot {
 export interface WorldHandles {
   roadMaterial: THREE.MeshStandardMaterial;
   colliders: ColliderBox[];
+  landingSurfaces: LandingSurface[];
+  helipads: HelipadZone[];
   seatingSpots: SeatingSpot[];
   updateNightLights: (nightBlend: number, time: number) => void;
   groundHeightAt: (x: number, z: number) => number;
@@ -62,18 +68,20 @@ export function buildCoastalCity(
   isSoftwareGl: boolean
 ): WorldHandles {
   const colliders: ColliderBox[] = [];
+  const landingSurfaces: LandingSurface[] = [];
   const seatingSpots: SeatingSpot[] = [];
   const lampBulbs: THREE.MeshStandardMaterial[] = [];
   const windowEmissives: THREE.MeshStandardMaterial[] = [];
   let fountainSpray: THREE.Points | null = null;
 
-  const addCollider = (cx: number, cz: number, w: number, d: number, h = 10) => {
+  const addCollider = (cx: number, cz: number, w: number, d: number, h = 10, minY = 0) => {
     colliders.push({
       minX: cx - w * 0.5,
       maxX: cx + w * 0.5,
       minZ: cz - d * 0.5,
       maxZ: cz + d * 0.5,
       height: h,
+      minY,
     });
   };
 
@@ -90,8 +98,8 @@ export function buildCoastalCity(
   const isInsideInterior = (x: number, z: number): boolean =>
     x >= 47.0 && x <= 69.0 && z >= -52.0 && z <= -32.0;
 
-  // 1. Base City Ground Plane (starts cleanly at x = -74.5 so it never overlaps beach sand)
-  const cityGroundGeo = new THREE.PlaneGeometry(340, 440);
+  // 1. Base City Ground Plane (extends south to z=345 for Sunset Bay International Airport)
+  const cityGroundGeo = new THREE.PlaneGeometry(360, 560);
   cityGroundGeo.rotateX(-Math.PI / 2);
   const cityGroundMat = new THREE.MeshStandardMaterial({
     map: textures.sidewalk,
@@ -99,14 +107,14 @@ export function buildCoastalCity(
     metalness: 0.0,
     envMapIntensity: 0.14,
   });
-  textures.sidewalk.repeat.set(28, 36);
+  textures.sidewalk.repeat.set(30, 44);
   const cityGround = new THREE.Mesh(cityGroundGeo, cityGroundMat);
-  cityGround.position.set(95.5, 0, 20);
+  cityGround.position.set(105.5, 0, 65);
   cityGround.receiveShadow = true;
   scene.add(cityGround);
 
   // Sandy Beach Strip (x = -108.5 to -74.5, butts cleanly against city sidewalk)
-  const beachGeo = new THREE.PlaneGeometry(34, 460, 14, 8);
+  const beachGeo = new THREE.PlaneGeometry(34, 560, 14, 8);
   beachGeo.rotateX(-Math.PI / 2);
   const bPos = beachGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < bPos.count; i++) {
@@ -122,23 +130,23 @@ export function buildCoastalCity(
     envMapIntensity: 0.1,
   });
   const beachMesh = new THREE.Mesh(beachGeo, beachMat);
-  beachMesh.position.set(-91.5, 0, 20);
+  beachMesh.position.set(-91.5, 0, 65);
   beachMesh.receiveShadow = true;
   scene.add(beachMesh);
 
-  // Natural Coastal Hills Perimeter (East, North, South beyond city so no void ever shows)
+  // Natural Coastal Hills Perimeter (East, North, South beyond airport & city so no void ever shows)
   const hillMat = new THREE.MeshStandardMaterial({
     color: '#4e5d3e',
     roughness: 0.95,
     metalness: 0.0,
   });
   const hillSpecs: [number, number, number, number, number][] = [
-    [220, -40, 85, 34, 150],
-    [235, 95, 95, 42, 160],
-    [195, -185, 110, 32, 95],
-    [45, -225, 160, 28, 70],
-    [70, 280, 190, 26, 75],
-    [-25, 275, 110, 20, 65],
+    [235, -40, 85, 34, 150],
+    [245, 95, 95, 42, 160],
+    [210, -195, 110, 32, 95],
+    [45, -235, 160, 28, 70],
+    [95, 370, 210, 28, 75],
+    [-25, 365, 120, 22, 65],
   ];
   for (const [hx, hz, hw, hh, hd] of hillSpecs) {
     const geo = new THREE.ConeGeometry(Math.max(hw, hd) * 0.65, hh, 9);
@@ -282,6 +290,16 @@ export function buildCoastalCity(
   pierDeck.castShadow = !isSoftwareGl;
   pierDeck.receiveShadow = true;
   scene.add(pierDeck);
+  landingSurfaces.push({
+    id: 'marina_pier_surface',
+    name: 'Marina Pier',
+    x: -103,
+    z: 36,
+    y: 1.38,
+    shape: 'box',
+    w: 55,
+    d: 7.0,
+  });
 
   // Pier wooden pilings & mooring bollards
   const pilingGeo = new THREE.CylinderGeometry(0.24, 0.26, 3.8, 8);
@@ -628,24 +646,117 @@ export function buildCoastalCity(
     return mesh;
   };
 
+  // Shared helipad materials & builder
+  const helipadDeckMat = new THREE.MeshStandardMaterial({
+    color: '#282d36',
+    roughness: 0.72,
+    metalness: 0.25,
+  });
+  const helipadMarkMat = new THREE.MeshStandardMaterial({
+    color: '#f5b942',
+    emissive: '#d9911e',
+    emissiveIntensity: 0.55,
+    roughness: 0.35,
+  });
+  const helipadBeaconMat = new THREE.MeshStandardMaterial({
+    color: '#34d399',
+    emissive: '#10b981',
+    emissiveIntensity: 1.6,
+    roughness: 0.2,
+  });
+  lampBulbs.push(helipadBeaconMat);
+
+  const buildHelipadDeck = (
+    id: string,
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    withBasePad = true
+  ) => {
+    const padGrp = new THREE.Group();
+    padGrp.position.set(x, y, z);
+
+    if (withBasePad) {
+      const slab = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius * 1.04, 0.45, 24),
+        helipadDeckMat
+      );
+      slab.position.y = -0.225;
+      slab.receiveShadow = true;
+      padGrp.add(slab);
+    }
+
+    const outerRing = new THREE.Mesh(
+      new THREE.RingGeometry(radius - 0.55, radius - 0.15, 28),
+      helipadMarkMat
+    );
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.y = 0.02;
+
+    const innerRing = new THREE.Mesh(
+      new THREE.RingGeometry(radius * 0.55, radius * 0.62, 24),
+      helipadMarkMat
+    );
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.022;
+
+    // Crisp "H" marking
+    const hW = radius * 0.48;
+    const hThick = Math.max(0.45, radius * 0.09);
+    const barL = new THREE.Mesh(new THREE.PlaneGeometry(hThick, hW), helipadMarkMat);
+    barL.rotation.x = -Math.PI / 2;
+    barL.position.set(-hW * 0.34, 0.025, 0);
+    const barR = new THREE.Mesh(new THREE.PlaneGeometry(hThick, hW), helipadMarkMat);
+    barR.rotation.x = -Math.PI / 2;
+    barR.position.set(hW * 0.34, 0.025, 0);
+    const barMid = new THREE.Mesh(new THREE.PlaneGeometry(hW * 0.68, hThick), helipadMarkMat);
+    barMid.rotation.x = -Math.PI / 2;
+    barMid.position.set(0, 0.025, 0);
+
+    padGrp.add(outerRing, innerRing, barL, barR, barMid);
+
+    // 8 Perimeter safety beacons
+    const beaconGeo = new THREE.SphereGeometry(0.18, 6, 6);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2;
+      const b = new THREE.Mesh(beaconGeo, helipadBeaconMat);
+      b.position.set(Math.cos(ang) * (radius - 0.22), 0.12, Math.sin(ang) * (radius - 0.22));
+      padGrp.add(b);
+    }
+
+    scene.add(padGrp);
+    landingSurfaces.push({
+      id,
+      name,
+      x,
+      z,
+      y,
+      shape: 'circle',
+      radius,
+      isHelipad: true,
+    });
+  };
+
   // === ICONIC DOWNTOWN SIGNATURE TOWERS ===
-  // 1. BURJ KHALIFA-INSPIRED MEGATOWER ("Solis Khalifa", 208m tall) at (11, -36)
+  // 1. BURJ KHALIFA-INSPIRED CENTRAL LANDMARK ("Solis Khalifa", 285m tall) at (11, -36)
   {
     const grp = new THREE.Group();
     grp.position.set(11, 0, -36);
 
-    // Podium lobby base
-    const podium = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(22, 10, 22), darkTitaniumMat));
-    podium.position.y = 5;
-    const podiumGlass = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(22.4, 7.5, 22.4), towerGlassBlueMat));
-    podiumGlass.position.y = 4.6;
+    // Monumental glass & titanium podium lobby base
+    const podium = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(24, 12, 24), darkTitaniumMat));
+    podium.position.y = 6;
+    const podiumGlass = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(24.5, 9, 24.5), towerGlassBlueMat));
+    podiumGlass.position.y = 5.4;
     grp.add(podium, podiumGlass);
 
-    // Central Y-Core hexagonal spine rising up to 170m
+    // Central Y-Core hexagonal spine rising up to 232m
     const coreHeights = [
-      { y0: 10, y1: 136, r: 4.5 },
-      { y0: 136, y1: 162, r: 2.9 },
-      { y0: 162, y1: 178, r: 1.65 },
+      { y0: 12, y1: 174, r: 5.2 },
+      { y0: 174, y1: 210, r: 3.4 },
+      { y0: 210, y1: 234, r: 1.9 },
     ];
     for (const seg of coreHeights) {
       const hSeg = seg.y1 - seg.y0;
@@ -660,21 +771,17 @@ export function buildCoastalCity(
     // 3 Helical Y-Wings stepping back sequentially like Burj Khalifa
     const wingAngles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
     const wingSetbacks: Array<{ wingIdx: number; y0: number; y1: number; reach: number; w: number }> = [
-      // Lower massive wings
-      { wingIdx: 0, y0: 10, y1: 42, reach: 9.8, w: 5.4 },
-      { wingIdx: 1, y0: 10, y1: 52, reach: 9.6, w: 5.4 },
-      { wingIdx: 2, y0: 10, y1: 62, reach: 9.4, w: 5.4 },
-      // Mid spiraling setbacks
-      { wingIdx: 0, y0: 42, y1: 78, reach: 7.4, w: 4.4 },
-      { wingIdx: 1, y0: 52, y1: 94, reach: 7.1, w: 4.3 },
-      { wingIdx: 2, y0: 62, y1: 110, reach: 6.8, w: 4.2 },
-      // Upper soaring tiers
-      { wingIdx: 0, y0: 78, y1: 124, reach: 5.1, w: 3.3 },
-      { wingIdx: 1, y0: 94, y1: 138, reach: 4.8, w: 3.1 },
-      { wingIdx: 2, y0: 110, y1: 150, reach: 4.5, w: 2.9 },
-      // Crown ribs
-      { wingIdx: 0, y0: 124, y1: 158, reach: 3.0, w: 2.0 },
-      { wingIdx: 1, y0: 138, y1: 166, reach: 2.6, w: 1.8 },
+      { wingIdx: 0, y0: 12, y1: 54, reach: 10.8, w: 5.8 },
+      { wingIdx: 1, y0: 12, y1: 68, reach: 10.6, w: 5.8 },
+      { wingIdx: 2, y0: 12, y1: 82, reach: 10.4, w: 5.8 },
+      { wingIdx: 0, y0: 54, y1: 102, reach: 8.4, w: 4.8 },
+      { wingIdx: 1, y0: 68, y1: 122, reach: 8.1, w: 4.7 },
+      { wingIdx: 2, y0: 82, y1: 142, reach: 7.8, w: 4.6 },
+      { wingIdx: 0, y0: 102, y1: 162, reach: 5.8, w: 3.6 },
+      { wingIdx: 1, y0: 122, y1: 178, reach: 5.4, w: 3.4 },
+      { wingIdx: 2, y0: 142, y1: 196, reach: 5.0, w: 3.2 },
+      { wingIdx: 0, y0: 162, y1: 206, reach: 3.4, w: 2.3 },
+      { wingIdx: 1, y0: 178, y1: 218, reach: 3.0, w: 2.0 },
     ];
 
     for (const s of wingSetbacks) {
@@ -690,16 +797,14 @@ export function buildCoastalCity(
       body.position.set(0, s.y0 + hSeg * 0.5, s.reach * 0.5);
       if (s.y0 < 20) addShadowedBase(body);
 
-      // Vertical brushed-silver exterior fin spine along outer wing face
       const outerFin = new THREE.Mesh(
-        new THREE.BoxGeometry(0.45, hSeg + 0.4, 0.55),
+        new THREE.BoxGeometry(0.48, hSeg + 0.4, 0.55),
         silverCladMat
       );
-      outerFin.position.set(0, s.y0 + hSeg * 0.5, s.reach + 0.15);
+      outerFin.position.set(0, s.y0 + hSeg * 0.5, s.reach + 0.16);
 
-      // Setback terrace trim collar
       const collar = new THREE.Mesh(
-        new THREE.BoxGeometry(s.w + 0.3, 0.45, s.reach + 0.35),
+        new THREE.BoxGeometry(s.w + 0.35, 0.55, s.reach + 0.38),
         silverCladMat
       );
       collar.position.set(0, s.y1, s.reach * 0.5);
@@ -708,263 +813,427 @@ export function buildCoastalCity(
       grp.add(wingGrp);
     }
 
-    // Telescopic Silver Spire & Pulsing Red Aviation Beacon (178m -> 208m)
-    const spireBase = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 1.15, 16, 8), silverCladMat);
-    spireBase.position.y = 186;
-    const spireNeedle = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.42, 16, 8), silverCladMat);
-    spireNeedle.position.y = 200;
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), aviationBeaconMat);
-    beacon.position.y = 208.3;
-    const crownHalo = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.18, 6, 18), skyCrownGlowMat);
+    // Cantilevered Skydeck Truss Arm supporting Solis Khalifa Skydeck Helipad at (11, 186.5, -23.5)
+    const trussArm = new THREE.Mesh(new THREE.BoxGeometry(5.2, 2.2, 13.0), darkTitaniumMat);
+    trussArm.position.set(0, 184.9, 6.2);
+    const trussStrutL = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 13.5), silverCladMat);
+    trussStrutL.position.set(-2.4, 180.5, 6.0);
+    trussStrutL.rotation.x = -0.58;
+    const trussStrutR = trussStrutL.clone();
+    trussStrutR.position.x = 2.4;
+    grp.add(trussArm, trussStrutL, trussStrutR);
+
+    // Telescopic Silver Spire & Pulsing Red Aviation Beacon (234m -> 285m)
+    const spireBase = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 1.35, 24, 8), silverCladMat);
+    spireBase.position.y = 246;
+    const spireNeedle = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.5, 27, 8), silverCladMat);
+    spireNeedle.position.y = 271.5;
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.58, 8, 8), aviationBeaconMat);
+    beacon.position.y = 285.4;
+    const crownHalo = new THREE.Mesh(new THREE.TorusGeometry(3.5, 0.22, 6, 18), skyCrownGlowMat);
     crownHalo.rotation.x = Math.PI / 2;
-    crownHalo.position.y = 162;
+    crownHalo.position.y = 210;
 
     grp.add(spireBase, spireNeedle, beacon, crownHalo);
     scene.add(grp);
-    addCollider(11, -36, 22, 24, 208);
+
+    // Tiered 3D Colliders so upper spire & skydeck helipad airspace are accurately protected
+    addCollider(11, -36, 24, 24, 12, 0);
+    addCollider(11, -36, 20, 20, 120, 12);
+    addCollider(11, -36, 13, 13, 210, 120);
+    addCollider(11, -36, 5.5, 5.5, 285, 210);
+    addCollider(11, -23.5, 16.2, 16.2, 186.3, 183.5);
+    buildHelipadDeck('khalifa_pad', 'Solis Khalifa Skydeck Helipad', 11, 186.5, -23.5, 8.5, true);
   }
 
-  // 2. TWISTED HELICAL DIAGRID TOWER ("Aurora Twist", 118m tall) at (-38, -34)
+  // 2. TWISTED HELICAL DIAGRID TOWER ("Aurora Twist", 152m tall) at (-38, -34)
   {
     const grp = new THREE.Group();
     grp.position.set(-38, 0, -34);
 
-    const podium = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(23, 9, 25), darkTitaniumMat));
-    podium.position.y = 4.5;
+    const podium = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(23, 10, 25), darkTitaniumMat));
+    podium.position.y = 5;
     grp.add(podium);
 
-    const tiers = 14;
+    const tiers = 18;
     const tierH = 7.2;
     for (let i = 0; i < tiers; i++) {
       const t = i / (tiers - 1);
-      const w = 18.2 - t * 4.8;
-      const d = 18.2 - t * 4.8;
+      const w = 18.8 - t * 5.2;
+      const d = 18.8 - t * 5.2;
       const tier = new THREE.Mesh(new THREE.BoxGeometry(w, tierH - 0.18, d), towerGlassBlueMat);
-      tier.position.y = 9 + i * tierH + tierH * 0.5;
+      tier.position.y = 10 + i * tierH + tierH * 0.5;
       tier.rotation.y = i * 0.085;
       if (i < 2) addShadowedBase(tier);
 
-      const floorRing = new THREE.Mesh(new THREE.BoxGeometry(w + 0.45, 0.35, d + 0.45), silverCladMat);
-      floorRing.position.y = 9 + (i + 1) * tierH;
+      const floorRing = new THREE.Mesh(new THREE.BoxGeometry(w + 0.48, 0.38, d + 0.48), silverCladMat);
+      floorRing.position.y = 10 + (i + 1) * tierH;
       floorRing.rotation.y = i * 0.085;
       grp.add(tier, floorRing);
     }
 
-    const topY = 9 + tiers * tierH;
-    const lantern = new THREE.Mesh(new THREE.BoxGeometry(10.5, 4.5, 10.5), skyCrownGlowMat);
-    lantern.position.y = topY + 2.2;
+    const topY = 10 + tiers * tierH;
+    const lantern = new THREE.Mesh(new THREE.BoxGeometry(10.8, 5.0, 10.8), skyCrownGlowMat);
+    lantern.position.y = topY + 2.5;
     lantern.rotation.y = tiers * 0.085;
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.35, 12, 8), silverCladMat);
-    mast.position.y = topY + 10;
-    grp.add(lantern, mast);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.38, 16, 8), silverCladMat);
+    mast.position.y = topY + 12;
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 8), aviationBeaconMat);
+    beacon.position.y = topY + 20.2;
+    grp.add(lantern, mast, beacon);
 
     scene.add(grp);
-    addCollider(-38, -34, 24, 26, 122);
+    addCollider(-38, -34, 23, 25, 10, 0);
+    addCollider(-38, -34, 19, 19, topY + 4, 10);
   }
 
-  // 3. TWIN SKYBRIDGE TOWERS ("Meridian Twins", 104m tall) at (11, -92)
+  // 3. TWIN SKYBRIDGE TOWERS ("Meridian Twins", 122.5m East Helipad / 138m West Spire) at (11, -92)
   {
     const grp = new THREE.Group();
     grp.position.set(11, 0, -92);
 
-    const podium = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(24, 8, 20), darkTitaniumMat));
-    podium.position.y = 4;
+    const podium = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(24, 9, 20), darkTitaniumMat));
+    podium.position.y = 4.5;
     grp.add(podium);
 
-    for (const side of [-1, 1]) {
-      const tx = side * 6.2;
-      const lower = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(9.2, 62, 16), glassMat));
-      lower.position.set(tx, 8 + 31, 0);
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(8.0, 26, 13.5), glassMat);
-      upper.position.set(tx, 70 + 13, 0);
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(9.6, 88, 1.1), silverCladMat);
-      frame.position.set(tx, 8 + 44, 0);
-      const crown = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.2, 13.8), skyCrownGlowMat);
-      crown.position.set(tx, 96.6, 0);
-      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.25, 10, 6), silverCladMat);
-      spire.position.set(tx, 102, 0);
+    // West Twin Tower (x = 11 - 6.2 = 4.8) — 138m tall with glowing crown
+    {
+      const tx = -6.2;
+      const lower = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(9.6, 82, 16.5), glassMat));
+      lower.position.set(tx, 9 + 41, 0);
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(8.4, 34, 14.5), glassMat);
+      upper.position.set(tx, 91 + 17, 0);
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(10.0, 116, 1.2), silverCladMat);
+      frame.position.set(tx, 9 + 58, 0);
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(8.6, 1.5, 14.8), skyCrownGlowMat);
+      crown.position.set(tx, 125.8, 0);
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.28, 12, 6), silverCladMat);
+      spire.position.set(tx, 132.5, 0);
       grp.add(lower, upper, frame, crown, spire);
     }
 
-    // Elevated Double-Deck Glass & Steel Skybridge at y = 66m
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(10.5, 5.2, 7.2), towerGlassBlueMat);
-    bridge.position.set(0, 66, 0);
-    const bridgeFloor = new THREE.Mesh(new THREE.BoxGeometry(11, 0.8, 7.8), silverCladMat);
-    bridgeFloor.position.set(0, 63.2, 0);
-    const bridgeGlow = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.4, 7.4), skyCrownGlowMat);
-    bridgeGlow.position.set(0, 68.7, 0);
+    // East Twin Tower (x = 11 + 6.2 = 17.2) — Flat-topped 122.2m deck hosting Meridian Tower Helipad
+    {
+      const tx = 6.2;
+      const body = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(10.6, 113.2, 16.8), glassMat));
+      body.position.set(tx, 9 + 56.6, 0);
+      const roofCap = new THREE.Mesh(new THREE.BoxGeometry(15.2, 1.0, 15.2), darkTitaniumMat);
+      roofCap.position.set(tx, 121.8, 0);
+      const crownTrim = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.45, 15.5), skyCrownGlowMat);
+      crownTrim.position.set(tx, 121.3, 0);
+      grp.add(body, roofCap, crownTrim);
+    }
+
+    // Elevated Double-Deck Glass & Steel Skybridge at y = 78m
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(10.5, 5.4, 7.6), towerGlassBlueMat);
+    bridge.position.set(0, 78, 0);
+    const bridgeFloor = new THREE.Mesh(new THREE.BoxGeometry(11, 0.8, 8.2), silverCladMat);
+    bridgeFloor.position.set(0, 75.1, 0);
+    const bridgeGlow = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.45, 7.8), skyCrownGlowMat);
+    bridgeGlow.position.set(0, 80.9, 0);
     grp.add(bridge, bridgeFloor, bridgeGlow);
 
     scene.add(grp);
-    addCollider(11, -92, 24, 20, 108);
+    addCollider(11, -92, 24, 20, 9, 0);
+    addCollider(4.8, -92, 10.2, 17, 138, 9);
+    addCollider(17.2, -92, 15.2, 16.8, 122.3, 9);
+    buildHelipadDeck('meridian_pad', 'Meridian Tower Helipad', 17.2, 122.5, -92, 7.5, true);
   }
 
-  // 4. OCEAN SAIL CRESCENT TOWER ("Miramar Sail", 94m tall) at (-38, -92)
+  // 4. OCEAN SAIL CRESCENT TOWER ("Miramar Sail", 138m tall) at (-38, -92)
   {
     const grp = new THREE.Group();
     grp.position.set(-38, 0, -92);
 
-    const podium = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(22, 8, 22), whiteSailMat));
-    podium.position.y = 4;
+    const podium = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(22, 9, 22), whiteSailMat));
+    podium.position.y = 4.5;
     grp.add(podium);
 
-    // Tapered sail curtain wall facing Pacific Ocean
-    const sailSteps = 10;
+    const sailSteps = 13;
     for (let i = 0; i < sailSteps; i++) {
       const frac = i / (sailSteps - 1);
-      const archBulge = Math.sin(frac * Math.PI) * 3.8;
-      const stepD = 12 + archBulge;
-      const stepW = 14 - frac * 5.2;
-      const hTier = 7.4;
+      const archBulge = Math.sin(frac * Math.PI) * 4.2;
+      const stepD = 12.5 + archBulge;
+      const stepW = 14.5 - frac * 5.6;
+      const hTier = 8.4;
       const tier = new THREE.Mesh(new THREE.BoxGeometry(stepW, hTier - 0.15, stepD), towerGlassBlueMat);
-      tier.position.set(frac * 1.4, 8 + i * hTier + hTier * 0.5, 0);
+      tier.position.set(frac * 1.4, 9 + i * hTier + hTier * 0.5, 0);
       if (i < 2) addShadowedBase(tier);
       grp.add(tier);
     }
 
-    // Iconic White Exoskeleton Mast Spine & Sky Helipad Deck
-    const spine = new THREE.Mesh(new THREE.BoxGeometry(2.2, 88, 3.2), whiteSailMat);
-    spine.position.set(6.8, 48, 0);
-    const helipad = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.4, 0.85, 16), whiteSailMat);
-    helipad.position.set(-4.2, 74, 0);
-    const helipadRim = new THREE.Mesh(new THREE.TorusGeometry(4.75, 0.16, 6, 20), skyCrownGlowMat);
-    helipadRim.rotation.x = Math.PI / 2;
-    helipadRim.position.set(-4.2, 74.45, 0);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.38, 16, 8), silverCladMat);
-    mast.position.set(6.8, 96, 0);
-    grp.add(spine, helipad, helipadRim, mast);
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(2.4, 122, 3.4), whiteSailMat);
+    spine.position.set(7.0, 66, 0);
+    const deck = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 4.6, 0.9, 16), whiteSailMat);
+    deck.position.set(-4.4, 102, 0);
+    const deckRim = new THREE.Mesh(new THREE.TorusGeometry(5.1, 0.18, 6, 20), skyCrownGlowMat);
+    deckRim.rotation.x = Math.PI / 2;
+    deckRim.position.set(-4.4, 102.5, 0);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.42, 22, 8), silverCladMat);
+    mast.position.set(7.0, 128, 0);
+    grp.add(spine, deck, deckRim, mast);
 
     scene.add(grp);
-    addCollider(-38, -92, 22, 22, 104);
+    addCollider(-38, -92, 22, 22, 138, 0);
   }
 
-  // 5. ART-DECO LIMESTONE & GOLD TERRACED SPIRE (88m tall) at (11, 30)
+  // 5. ART-DECO LIMESTONE & GOLD TERRACED SPIRE (132m tall) at (11, 30)
   {
     const grp = new THREE.Group();
     grp.position.set(11, 0, 30);
 
     const tierSpecs = [
-      { w: 23, d: 21, h: 30, y: 15 },
-      { w: 18, d: 16.5, h: 24, y: 42 },
-      { w: 13, d: 12, h: 18, y: 63 },
-      { w: 7.5, d: 7.5, h: 10, y: 77 },
+      { w: 23, d: 21, h: 42, y: 21 },
+      { w: 18.5, d: 17, h: 34, y: 59 },
+      { w: 14, d: 13, h: 26, y: 89 },
+      { w: 8.5, d: 8.5, h: 16, y: 110 },
     ];
     tierSpecs.forEach((t, idx) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), limestoneMat);
       m.position.y = t.y;
       if (idx === 0) addShadowedBase(m);
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(t.w + 0.5, 0.65, t.d + 0.5), warmGoldTrimMat);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(t.w + 0.5, 0.75, t.d + 0.5), warmGoldTrimMat);
       trim.position.y = t.y + t.h * 0.5;
       grp.add(m, trim);
     });
 
-    const lantern = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 3.2, 7.5, 8), skyCrownGlowMat);
-    lantern.position.y = 85.5;
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.45, 11, 8), warmGoldTrimMat);
-    spire.position.y = 93;
+    const lantern = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 3.6, 9, 8), skyCrownGlowMat);
+    lantern.position.y = 122.5;
+    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.5, 13, 8), warmGoldTrimMat);
+    spire.position.y = 132;
     grp.add(lantern, spire);
 
     scene.add(grp);
-    addCollider(11, 30, 24, 22, 98);
+    addCollider(11, 30, 23, 21, 76, 0);
+    addCollider(11, 30, 14, 13, 136, 76);
   }
 
-  // 6. VERTEX DIAGONAL-CROWN GLASS TOWER (78m tall) at (-38, 32)
+  // 6. VERTEX DIAGONAL-CROWN GLASS TOWER (116m tall) at (-38, 32)
   {
     const grp = new THREE.Group();
     grp.position.set(-38, 0, 32);
 
-    const base = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(22, 10, 23), darkTitaniumMat));
-    base.position.y = 5;
-    const shaft = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(19.5, 48, 20), glassMat));
-    shaft.position.y = 10 + 24;
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(15.5, 16, 16), towerGlassBlueMat);
-    upper.position.y = 58 + 8;
+    const base = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(22, 12, 23), darkTitaniumMat));
+    base.position.y = 6;
+    const shaft = addShadowedBase(new THREE.Mesh(new THREE.BoxGeometry(19.5, 70, 20), glassMat));
+    shaft.position.y = 12 + 35;
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(16.0, 22, 16.5), towerGlassBlueMat);
+    upper.position.y = 82 + 11;
 
-    // Sculptural Angled Slanted Crown Wedge
-    const crownWedge = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 10.6, 16, 4), towerGlassBlueMat);
+    const crownWedge = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 11.0, 18, 4), towerGlassBlueMat);
     crownWedge.rotation.y = Math.PI / 4;
-    crownWedge.position.y = 80;
-    const crownFin = new THREE.Mesh(new THREE.BoxGeometry(16, 0.6, 16.5), skyCrownGlowMat);
-    crownFin.position.y = 74;
+    crownWedge.position.y = 113;
+    const crownFin = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.7, 16.8), skyCrownGlowMat);
+    crownFin.position.y = 104.5;
     crownFin.rotation.z = 0.24;
 
     grp.add(base, shaft, upper, crownWedge, crownFin);
     scene.add(grp);
-    addCollider(-38, 32, 22, 24, 88);
+    addCollider(-38, 32, 22, 23, 122, 0);
   }
 
-  interface BuildingSpec {
+  // === SHARED ROOFTOP DETAIL LOD (HVAC UNITS & GARDEN PLANTERS FOR SKYSCRAPERS) ===
+  const poolWaterMat = new THREE.MeshStandardMaterial({
+    color: '#22a6b3',
+    emissive: '#0e7490',
+    emissiveIntensity: 0.35,
+    roughness: 0.12,
+    metalness: 0.3,
+  });
+  const roofGardenMat = new THREE.MeshStandardMaterial({
+    color: '#3f6e3a',
+    roughness: 0.9,
+  });
+
+  // === LUXURY METROPOLIS SKYSCRAPER GRID (25+ HIGH-RISE TOWERS, HOTELS, RESIDENCES & COMPLEXES) ===
+  interface SkyscraperSpec {
     x: number;
     z: number;
     w: number;
     d: number;
     h: number;
-    style: 'glass' | 'limestone' | 'stucco' | 'industrial';
+    minY?: number;
+    style: 'glass' | 'blueGlass' | 'limestone' | 'titanium' | 'sail';
+    crownType: 'helipad' | 'spire' | 'pool' | 'garden' | 'stepped' | 'diagrid';
     accentSign?: string;
+    helipadId?: string;
+    helipadName?: string;
+    helipadRadius?: number;
   }
 
-  const buildings: BuildingSpec[] = [
-    // Sunset Strip Shopping, Cafes & Nightlife (x: 46..72, z: -98..54)
-    { x: 58, z: -92, w: 22, d: 20, h: 34, style: 'limestone' },
-    // Note: (58, -42) is the walkable Sunset Lounge interior built right below!
-    { x: 58, z: 18, w: 22, d: 20, h: 28, style: 'limestone', accentSign: '#c44d3c' },
-    { x: 58, z: -12, w: 18, d: 14, h: 12, style: 'stucco' }, // Boutique block
+  const skyscrapers: SkyscraperSpec[] = [
+    // SUNSET STRIP & LUXURY HOTEL CORRIDOR (x = 58)
+    {
+      x: 58,
+      z: -92,
+      w: 22,
+      d: 20,
+      h: 132.2,
+      style: 'blueGlass',
+      crownType: 'helipad',
+      helipadId: 'hotel_north_pad',
+      helipadName: 'Azure Crown Hotel Helipad',
+      helipadRadius: 7.5,
+    },
+    { x: 58, z: 18, w: 22, d: 20, h: 112, style: 'glass', crownType: 'pool', accentSign: '#c44d3c' },
+    // Atelier Sol Arcade & Luxury Suites (ground boutique plaza remains at 18, -22; 58, -12 gets 78m luxury complex)
+    { x: 58, z: -12, w: 18, d: 14, h: 78, style: 'limestone', crownType: 'garden' },
 
-    // Hillside Mediterranean Villas (x: 98..130, z: -100..52)
-    { x: 112, z: -92, w: 24, d: 20, h: 11, style: 'stucco' },
-    { x: 112, z: -36, w: 26, d: 22, h: 10, style: 'stucco' },
-    { x: 112, z: 32, w: 22, d: 20, h: 12, style: 'stucco' },
-    { x: 162, z: -40, w: 22, d: 24, h: 12, style: 'stucco' },
-    { x: 162, z: 26, w: 22, d: 22, h: 11, style: 'stucco' },
+    // VISTA HILLS LUXURY HOTEL & RESIDENTIAL SKYLINE (x = 112)
+    { x: 112, z: -92, w: 24, d: 20, h: 98, style: 'sail', crownType: 'garden' },
+    {
+      x: 112,
+      z: -36,
+      w: 26,
+      d: 22,
+      h: 142.2,
+      style: 'titanium',
+      crownType: 'helipad',
+      helipadId: 'skyline_east_pad',
+      helipadName: 'Apex Grand Hotel Helipad',
+      helipadRadius: 7.5,
+    },
+    { x: 112, z: 32, w: 22, d: 20, h: 108, style: 'blueGlass', crownType: 'pool' },
 
-    // Back-Alley Shops & Residential Midrise (x: 48..74, z: 96..132)
-    { x: 56, z: 108, w: 18, d: 18, h: 18, style: 'industrial' },
-    { x: 106, z: 108, w: 22, d: 20, h: 15, style: 'limestone' },
+    // EAST FINANCIAL & RESIDENTIAL CORRIDOR (x = 162)
+    { x: 162, z: -92, w: 22, d: 22, h: 118, style: 'glass', crownType: 'spire' },
+    { x: 162, z: -40, w: 22, d: 24, h: 128, style: 'titanium', crownType: 'diagrid' },
+    { x: 162, z: 26, w: 22, d: 22, h: 96, style: 'limestone', crownType: 'stepped' },
+    { x: 162, z: 92, w: 22, d: 22, h: 94, style: 'blueGlass', crownType: 'garden' },
 
-    // Industrial Docks & Warehouses (z: 162..190)
-    { x: -38, z: 174, w: 24, d: 20, h: 13, style: 'industrial' },
-    { x: 12, z: 174, w: 26, d: 22, h: 15, style: 'industrial' },
-    { x: 60, z: 174, w: 24, d: 20, h: 12, style: 'industrial' },
+    // MIDTOWN & OCEANFRONT SOUTH TOWERS (preserving Miramar Park & Pacific Fuel at -34, 118!)
+    { x: 56, z: 108, w: 20, d: 20, h: 88, style: 'glass', crownType: 'stepped' },
+    { x: 106, z: 108, w: 22, d: 20, h: 104, style: 'titanium', crownType: 'spire' },
+    { x: -38, z: 92, w: 20, d: 18, h: 106, style: 'blueGlass', crownType: 'pool' },
+    { x: -38, z: 138, w: 18, d: 14, h: 90, style: 'sail', crownType: 'garden' },
+
+    // DOCKSIDE & HARBOR TRADE TOWERS (clear of midnight_repo yard at -18, 192!)
+    { x: -38, z: 174, w: 22, d: 18, h: 48, style: 'titanium', crownType: 'stepped' },
+    { x: 12, z: 174, w: 24, d: 20, h: 64, style: 'glass', crownType: 'diagrid' },
+    { x: 60, z: 174, w: 22, d: 18, h: 74, style: 'limestone', crownType: 'stepped' },
+    { x: 112, z: 168, w: 22, d: 20, h: 84, style: 'blueGlass', crownType: 'spire' },
+
+    // OUTER HORIZON SKYLINE TOWERS (framing city skyline density along North & East perimeter)
+    { x: -38, z: -144, w: 22, d: 18, h: 102, style: 'blueGlass', crownType: 'spire' },
+    { x: 11, z: -144, w: 22, d: 18, h: 118, style: 'titanium', crownType: 'diagrid' },
+    { x: 58, z: -144, w: 22, d: 18, h: 96, style: 'glass', crownType: 'stepped' },
+    { x: 112, z: -144, w: 22, d: 18, h: 88, style: 'limestone', crownType: 'garden' },
+    { x: 200, z: -88, w: 22, d: 22, h: 114, style: 'glass', crownType: 'spire' },
+    { x: 200, z: -28, w: 24, d: 24, h: 136, style: 'blueGlass', crownType: 'diagrid' },
+    { x: 200, z: 36, w: 22, d: 22, h: 108, style: 'titanium', crownType: 'stepped' },
   ];
 
-  for (const b of buildings) {
+  // Shared geometries for rooftop details & mullions (zero per-building geometry churn)
+  const hvacUnitGeo = new THREE.BoxGeometry(2.6, 1.4, 2.2);
+  const antennaMastGeo = new THREE.CylinderGeometry(0.12, 0.35, 16, 6);
+  const beaconSphereGeo = new THREE.SphereGeometry(0.32, 6, 6);
+
+  for (const b of skyscrapers) {
     const mat =
       b.style === 'glass'
         ? glassMat
+        : b.style === 'blueGlass'
+        ? towerGlassBlueMat
         : b.style === 'limestone'
         ? limestoneMat
-        : b.style === 'stucco'
-        ? stuccoMat
-        : industrialMat;
+        : b.style === 'titanium'
+        ? darkTitaniumMat
+        : whiteSailMat;
 
     const grp = new THREE.Group();
-    const main = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), mat);
-    main.position.y = b.h * 0.5;
-    main.castShadow = !isSoftwareGl;
-    main.receiveShadow = true;
-    grp.add(main);
+    const minY = b.minY ?? 0;
+    const totalH = b.h - minY;
 
-    // Architectural roof crown / mechanical penthouse for mid-high towers
-    if (b.h > 25) {
-      const setback = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.72, 5.5, b.d * 0.72), mat);
-      setback.position.y = b.h + 2.75;
-      grp.add(setback);
-      const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.5, 0.8, b.d + 0.5), roofMat);
-      parapet.position.y = b.h + 0.2;
-      grp.add(parapet);
-    } else if (b.style === 'stucco') {
-      // Terracotta pitched roof for coastal villas
-      const roof = new THREE.Mesh(
-        new THREE.ConeGeometry(Math.max(b.w, b.d) * 0.72, 3.2, 4),
-        new THREE.MeshStandardMaterial({ color: '#9c563b', roughness: 0.82 })
-      );
-      roof.rotation.y = Math.PI / 4;
-      roof.scale.set(b.w / Math.max(b.w, b.d), 1, b.d / Math.max(b.w, b.d));
-      roof.position.y = b.h + 1.6;
-      grp.add(roof);
+    // Podium base (first 11m) + Main Glass/Stone Shaft + Upper Setback Tier
+    const podiumH = Math.min(10, totalH * 0.16);
+    const podium = new THREE.Mesh(new THREE.BoxGeometry(b.w, podiumH, b.d), darkTitaniumMat);
+    podium.position.y = minY + podiumH * 0.5;
+    addShadowedBase(podium);
+    grp.add(podium);
+
+    const shaftH = b.crownType === 'helipad' ? totalH - podiumH - 1.0 : (totalH - podiumH) * 0.72;
+    const shaft = new THREE.Mesh(
+      new THREE.BoxGeometry(b.w * 0.9, shaftH, b.d * 0.9),
+      mat
+    );
+    shaft.position.y = minY + podiumH + shaftH * 0.5;
+    shaft.receiveShadow = true;
+    grp.add(shaft);
+
+    // Vertical structural silver/gold architectural fins on corners
+    const finMat = b.style === 'limestone' ? warmGoldTrimMat : silverCladMat;
+    for (const fx of [-1, 1]) {
+      for (const fz of [-1, 1]) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.55, shaftH + 1.2, 0.55), finMat);
+        fin.position.set(fx * (b.w * 0.455), minY + podiumH + shaftH * 0.5, fz * (b.d * 0.455));
+        grp.add(fin);
+      }
     }
 
-    // Ground floor awning / nightlife warm sign
+    if (b.crownType === 'helipad') {
+      // Flat structural concrete/steel helicopter-ready roof cap + glowing safety parapet corners
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.92, 1.0, b.d * 0.92), darkTitaniumMat);
+      cap.position.y = b.h - 0.5;
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.94, 0.35, b.d * 0.94), skyCrownGlowMat);
+      trim.position.y = b.h - 1.1;
+      grp.add(cap, trim);
+    } else {
+      const upperH = totalH - podiumH - shaftH;
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.74, upperH, b.d * 0.74), mat);
+      upper.position.y = minY + podiumH + shaftH + upperH * 0.5;
+      grp.add(upper);
+
+      // Glowing night crown band
+      const crownBand = new THREE.Mesh(
+        new THREE.BoxGeometry(b.w * 0.76, 0.55, b.d * 0.76),
+        skyCrownGlowMat
+      );
+      crownBand.position.y = b.h - 0.5;
+      grp.add(crownBand);
+
+      // Rooftop LOD details (culls cleanly beyond 190m on integrated GPUs)
+      const lod = new THREE.LOD();
+      const detailGrp = new THREE.Group();
+      detailGrp.position.y = b.h;
+
+      if (b.crownType === 'pool') {
+        const poolDeck = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.56, 0.4, b.d * 0.56), limestoneMat);
+        poolDeck.position.y = 0.2;
+        const poolWater = new THREE.Mesh(new THREE.PlaneGeometry(b.w * 0.42, b.d * 0.42), poolWaterMat);
+        poolWater.rotation.x = -Math.PI / 2;
+        poolWater.position.y = 0.42;
+        detailGrp.add(poolDeck, poolWater);
+      } else if (b.crownType === 'garden') {
+        const lawn = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.58, 0.35, b.d * 0.58), roofGardenMat);
+        lawn.position.y = 0.18;
+        detailGrp.add(lawn);
+      } else if (b.crownType === 'spire') {
+        const mast = new THREE.Mesh(antennaMastGeo, silverCladMat);
+        mast.position.y = 8;
+        const beacon = new THREE.Mesh(beaconSphereGeo, aviationBeaconMat);
+        beacon.position.y = 16.2;
+        detailGrp.add(mast, beacon);
+      } else if (b.crownType === 'diagrid') {
+        const wedge = new THREE.Mesh(
+          new THREE.ConeGeometry(Math.min(b.w, b.d) * 0.44, 11, 4),
+          towerGlassBlueMat
+        );
+        wedge.rotation.y = Math.PI / 4;
+        wedge.position.y = 5.5;
+        detailGrp.add(wedge);
+      } else {
+        const mech = new THREE.Mesh(hvacUnitGeo, roofMat);
+        mech.position.set(-1.6, 0.7, 0);
+        const mech2 = new THREE.Mesh(hvacUnitGeo, roofMat);
+        mech2.position.set(1.8, 0.7, 0.8);
+        detailGrp.add(mech, mech2);
+      }
+
+      lod.addLevel(detailGrp, 0);
+      lod.addLevel(new THREE.Object3D(), 210);
+      grp.add(lod);
+    }
+
     if (b.accentSign) {
       const signMat = new THREE.MeshStandardMaterial({
         color: b.accentSign,
@@ -972,14 +1241,222 @@ export function buildCoastalCity(
         emissiveIntensity: 1.35,
       });
       lampBulbs.push(signMat);
-      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.1, b.d * 0.55), signMat);
-      sign.position.set(-b.w * 0.5 - 0.2, 4.4, 0);
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.2, b.d * 0.52), signMat);
+      sign.position.set(-b.w * 0.5 - 0.2, 4.8, 0);
       grp.add(sign);
     }
 
     grp.position.set(b.x, 0, b.z);
     scene.add(grp);
-    addCollider(b.x, b.z, b.w, b.d, b.h);
+
+    // Register solid 3D building collider + flat rooftop landing surface!
+    addCollider(b.x, b.z, b.w, b.d, b.h, minY);
+    if (b.crownType === 'helipad' && b.helipadId && b.helipadName) {
+      buildHelipadDeck(
+        b.helipadId,
+        b.helipadName,
+        b.x,
+        b.h + 0.3,
+        b.z,
+        b.helipadRadius ?? 7.5,
+        true
+      );
+    } else {
+      landingSurfaces.push({
+        id: `roof_${b.x}_${b.z}`,
+        name: 'Skyscraper Rooftop',
+        x: b.x,
+        z: b.z,
+        y: b.h,
+        shape: 'box',
+        w: b.w * 0.72,
+        d: b.d * 0.72,
+      });
+    }
+  }
+
+  // === MARINA BAY HELIPAD PLATFORM (at x: -86, y: 1.4, z: -24, connected to boardwalk) ===
+  {
+    const padX = -86;
+    const padY = 1.4;
+    const padZ = -24;
+    const deck = new THREE.Mesh(new THREE.CylinderGeometry(8.8, 9.0, 0.6, 24), darkTitaniumMat);
+    deck.position.set(padX, padY - 0.3, padZ);
+    deck.receiveShadow = true;
+    scene.add(deck);
+
+    // Pilings down into ocean bed
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 3.4, 8), pilingMat);
+      pil.position.set(padX + Math.cos(a) * 6.8, -0.3, padZ + Math.sin(a) * 6.8);
+      scene.add(pil);
+    }
+
+    // Sloped boardwalk connector ramp (x = -77.6..-74.5 -> y = 1.38..0.25)
+    const connRamp = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.25, 4.4), pierWoodMat);
+    connRamp.position.set(-76.2, 0.78, padZ);
+    connRamp.rotation.z = -Math.atan2(1.12, 5.2);
+    scene.add(connRamp);
+
+    buildHelipadDeck('marina_pad', 'Marina Bay Helipad', padX, padY, padZ, 8.5, false);
+  }
+
+  // === SUNSET BAY INTERNATIONAL AIRPORT & HELIPORT (z = 224..330) ===
+  {
+    const tarmacMat = new THREE.MeshStandardMaterial({
+      color: '#25282e',
+      roughness: 0.88,
+      metalness: 0.08,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const whitePaintMat = new THREE.MeshStandardMaterial({
+      color: '#e6e3dc',
+      roughness: 0.6,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+
+    // Airport Connector Boulevard extending Downtown Ave (x = -12) south into Airport Apron
+    const connector = new THREE.Mesh(new THREE.PlaneGeometry(14, 46), roadMaterial);
+    connector.rotation.x = -Math.PI / 2;
+    connector.position.set(-12, 0.03, 223);
+    connector.receiveShadow = true;
+    scene.add(connector);
+
+    // Helipad & Apron Tarmac Slab (x: -58..64, z: 228..274)
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(124, 48), tarmacMat);
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(4, 0.04, 252);
+    apron.receiveShadow = true;
+    scene.add(apron);
+
+    // Main Runway 09/27 (x: -24..116, z: 294, 140m long x 24m wide)
+    const runway = new THREE.Mesh(new THREE.PlaneGeometry(144, 24), tarmacMat);
+    runway.rotation.x = -Math.PI / 2;
+    runway.position.set(46, 0.05, 294);
+    runway.receiveShadow = true;
+    scene.add(runway);
+    landingSurfaces.push({
+      id: 'airport_runway_surface',
+      name: 'Sunset Bay Runway 09/27',
+      x: 46,
+      z: 294,
+      y: 0.06,
+      shape: 'box',
+      w: 144,
+      d: 24,
+    });
+
+    // Runway Centerline & Threshold Piano Keys (InstancedMesh for 1 draw call)
+    const rDashGeo = new THREE.PlaneGeometry(5.5, 0.55);
+    rDashGeo.rotateX(-Math.PI / 2);
+    const rDashes = new THREE.InstancedMesh(rDashGeo, whitePaintMat, 12);
+    const rDummy = new THREE.Object3D();
+    for (let i = 0; i < 12; i++) {
+      rDummy.position.set(-12 + i * 10.5, 0.07, 294);
+      rDummy.updateMatrix();
+      rDashes.setMatrixAt(i, rDummy.matrix);
+    }
+    rDashes.computeBoundingSphere();
+    scene.add(rDashes);
+
+    // Runway Edge Lights (InstancedMesh)
+    const edgeLightGeo = new THREE.SphereGeometry(0.24, 6, 6);
+    const edgeLightMat = new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      emissive: '#38bdf8',
+      emissiveIntensity: 1.5,
+    });
+    lampBulbs.push(edgeLightMat);
+    const edgeLights = new THREE.InstancedMesh(edgeLightGeo, edgeLightMat, 28);
+    let elIdx = 0;
+    for (let i = 0; i < 14; i++) {
+      const lx = -20 + i * 10.2;
+      for (const lz of [282.4, 305.6]) {
+        rDummy.position.set(lx, 0.16, lz);
+        rDummy.updateMatrix();
+        edgeLights.setMatrixAt(elIdx++, rDummy.matrix);
+      }
+    }
+    edgeLights.computeBoundingSphere();
+    scene.add(edgeLights);
+
+    // Airport Passenger Terminal (x: 24, z: 248)
+    const termHall = new THREE.Mesh(new THREE.BoxGeometry(56, 13, 20), glassMat);
+    termHall.position.set(24, 6.5, 248);
+    termHall.castShadow = !isSoftwareGl;
+    termHall.receiveShadow = true;
+    const termRoof = new THREE.Mesh(new THREE.BoxGeometry(60, 1.4, 23), silverCladMat);
+    termRoof.position.set(24, 13.5, 248);
+    const termFascia = new THREE.Mesh(new THREE.BoxGeometry(58, 0.7, 22.5), skyCrownGlowMat);
+    termFascia.position.set(24, 12.6, 248);
+    scene.add(termHall, termRoof, termFascia);
+    addCollider(24, 248, 56, 20, 14.2, 0);
+    landingSurfaces.push({
+      id: 'airport_terminal_roof',
+      name: 'Airport Terminal Roof',
+      x: 24,
+      z: 248,
+      y: 14.2,
+      shape: 'box',
+      w: 54,
+      d: 18,
+    });
+
+    // Air Traffic Control Tower (x: 68, z: 248, 44m tall)
+    const atcShaft = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.8, 36, 10), limestoneMat);
+    atcShaft.position.set(68, 18, 248);
+    const atcCab = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 4.4, 5.2, 10), towerGlassBlueMat);
+    atcCab.position.set(68, 38.2, 248);
+    const atcRoof = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.2, 0.8, 10), darkTitaniumMat);
+    atcRoof.position.set(68, 41.2, 248);
+    const atcBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), aviationBeaconMat);
+    atcBeacon.position.set(68, 43.2, 248);
+    scene.add(atcShaft, atcCab, atcRoof, atcBeacon);
+    addCollider(68, 248, 9, 9, 42, 0);
+
+    // Aviation Hangars
+    for (const [hx, hz] of [
+      [-48, 276],
+      [96, 254],
+    ] as [number, number][]) {
+      const hBox = new THREE.Mesh(new THREE.BoxGeometry(20, 11, 18), industrialMat);
+      hBox.position.set(hx, 5.5, hz);
+      const hRoof = new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 18, 12, 1, false, 0, Math.PI), silverCladMat);
+      hRoof.rotation.z = Math.PI / 2;
+      hRoof.rotation.y = Math.PI / 2;
+      hRoof.position.set(hx, 11, hz);
+      scene.add(hBox, hRoof);
+      addCollider(hx, hz, 20, 18, 14, 0);
+    }
+
+    // Sunset Bay Airport Helipad at (-34, 0.14, 246)
+    buildHelipadDeck('airport_pad', 'Sunset Bay Airport Helipad', -34, 0.14, 246, 9.5, true);
+  }
+
+  // 5B. Walkable Interior Building: SUNSET LOUNGE (x: 47..69, z: -52..-32, entrance at x=47, z=-42)
+  // Upper luxury hotel tower rises above y = 14.5 while keeping ground-floor club 100% walkable!
+  {
+    const upperClubTower = new THREE.Mesh(new THREE.BoxGeometry(19, 54, 17), glassMat);
+    upperClubTower.position.set(58, 14.5 + 27, -42);
+    const upperCrown = new THREE.Mesh(new THREE.BoxGeometry(19.4, 0.7, 17.4), skyCrownGlowMat);
+    upperCrown.position.set(58, 68.8, -42);
+    scene.add(upperClubTower, upperCrown);
+    addCollider(58, -42, 19, 17, 69, 14.5);
+    landingSurfaces.push({
+      id: 'sunset_lounge_tower_roof',
+      name: 'Sunset Lounge Tower Roof',
+      x: 58,
+      z: -42,
+      y: 69.2,
+      shape: 'box',
+      w: 17,
+      d: 15,
+    });
   }
 
   // 5B. Walkable Interior Building: SUNSET LOUNGE (x: 47..69, z: -52..-32, entrance at x=47, z=-42)
@@ -1418,6 +1895,8 @@ export function buildCoastalCity(
   return {
     roadMaterial,
     colliders,
+    landingSurfaces,
+    helipads: HELIPAD_ZONES,
     seatingSpots,
     groundHeightAt,
     isOnSand,

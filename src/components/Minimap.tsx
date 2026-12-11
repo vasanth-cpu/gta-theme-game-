@@ -148,6 +148,14 @@ export function Minimap({
       } else if (b.kind === 'gas') {
         ctx.fillStyle = '#fb923c';
         ctx.rect(drawX - 2.5, drawY - 2.5, 5, 5);
+      } else if (b.kind === 'helipad') {
+        ctx.fillStyle = '#22d3ee';
+        ctx.fillRect(drawX - 4.5, drawY - 4.5, 9, 9);
+        ctx.fillStyle = '#0c0e13';
+        ctx.font = '700 7px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('H', drawX, drawY + 0.5);
       }
       ctx.fill();
     }
@@ -169,24 +177,34 @@ export function Minimap({
   }, [playerX, playerZ, playerYaw, blips, gpsRoute]);
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1">
       <button
         type="button"
-        onClick={onOpenMap}
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onOpenMap?.();
+        }}
         title="Open Full City Map & Mission Guide [M]"
         className="pointer-events-auto relative rounded-lg border border-white/15 bg-[#0c0e13]/90 p-1 text-left shadow-xl transition hover:border-[#e5a345]/60"
       >
-        <canvas ref={canvasRef} width={156} height={156} className="block rounded-md" />
-        <span className="absolute bottom-2 right-2 rounded bg-[#0c0e13]/85 px-1.5 py-0.5 text-[10px] font-medium text-[#e5a345]">
+        <canvas
+          ref={canvasRef}
+          width={156}
+          height={156}
+          className="block h-[112px] w-[112px] rounded-md sm:h-[156px] sm:w-[156px]"
+        />
+        <span className="absolute bottom-1.5 right-1.5 rounded bg-[#0c0e13]/85 px-1.5 py-0.5 text-[9px] font-medium text-[#e5a345] sm:bottom-2 sm:right-2 sm:text-[10px]">
           Map [M]
         </span>
       </button>
-      <div className="px-0.5 text-[11px] font-medium tracking-wide text-[#e8e3d9]/85 drop-shadow">
+      <div className="max-w-[140px] truncate px-0.5 text-[10px] font-medium tracking-wide text-[#e8e3d9]/85 drop-shadow sm:max-w-none sm:text-[11px]">
         <span>{districtName}</span>
-        <span className="mx-1.5 text-white/35">·</span>
+        <span className="mx-1 text-white/35 sm:mx-1.5">·</span>
         <span className="text-[#e5a345]">{timeLabel}</span>
-        <span className="mx-1.5 text-white/35">·</span>
-        <span className="text-white/65">{weatherLabel}</span>
+        <span className="hidden sm:inline">
+          <span className="mx-1.5 text-white/35">·</span>
+          <span className="text-white/65">{weatherLabel}</span>
+        </span>
       </div>
     </div>
   );
